@@ -1,5 +1,7 @@
 import { Command } from "commander";
 import { initCommand } from "./commands/init.js";
+import { validateCommand } from "./commands/validate.js";
+import { snapshotCommand } from "./commands/snapshot.js";
 
 const program = new Command();
 
@@ -9,6 +11,8 @@ program
   .version("0.1.0");
 
 program.addCommand(initCommand);
+program.addCommand(validateCommand);
+program.addCommand(snapshotCommand);
 
 program.parse(process.argv);
 

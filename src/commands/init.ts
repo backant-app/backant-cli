@@ -27,5 +27,33 @@ export const initCommand = new Command("init")
       )
     );
 
-    console.log(`✔ Project created: ${name}`);
+    // Create default route scaffold
+    const helloRouteDir = path.join(target, "routes", "hello");
+    fs.mkdirSync(helloRouteDir, { recursive: true });
+
+    // Create route.json
+    fs.writeFileSync(
+      path.join(helloRouteDir, "route.json"),
+      JSON.stringify(
+        {
+          method: "GET",
+          path: "/hello",
+          action: "./action.ts",
+        },
+        null,
+        2
+      )
+    );
+
+    // Create action.ts
+    fs.writeFileSync(
+      path.join(helloRouteDir, "action.ts"),
+      `export default async function () {
+  return { hello: "world" }
+}
+`
+    );
+
+    console.log(`✔ BE Studio project initialized`);
+    console.log(`✔ Default route created: GET /hello`);
   });
