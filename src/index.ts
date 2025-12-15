@@ -3,6 +3,7 @@ import { initCommand } from "./commands/init.js";
 import { validateCommand } from "./commands/validate.js";
 import { snapshotCommand } from "./commands/snapshot.js";
 import { loginCommandDefinition } from "./commands/login.js";
+import { pushCommandDefinition } from "./commands/push.js";
 
 const program = new Command();
 
@@ -15,6 +16,7 @@ program.addCommand(initCommand);
 program.addCommand(validateCommand);
 program.addCommand(snapshotCommand);
 program.addCommand(loginCommandDefinition);
+program.addCommand(pushCommandDefinition);
 
 program.parse(process.argv);
 

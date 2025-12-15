@@ -20,6 +20,12 @@ interface RouteJson {
   method: string;
   path: string;
   action: string;
+  canvas: {
+    position: { x: number; y: number };
+  };
+  actionCanvas: {
+    position: { x: number; y: number };
+  };
 }
 
 interface ValidationError {
@@ -83,6 +89,34 @@ function validateRouteJson(routeJsonPath: string): RouteJson | null {
 
     if (!routeJson.action || typeof routeJson.action !== "string") {
       addError(routeJsonPath, `invalid action: ${routeJson.action}. Must be a string path`);
+      return null;
+    }
+
+    // Validate canvas (required)
+    if (!routeJson.canvas || !routeJson.canvas.position) {
+      addError(routeJsonPath, `missing canvas.position. Canvas position is required`);
+      return null;
+    }
+
+    if (
+      typeof routeJson.canvas.position.x !== "number" ||
+      typeof routeJson.canvas.position.y !== "number"
+    ) {
+      addError(routeJsonPath, `invalid canvas.position. x and y must be numbers`);
+      return null;
+    }
+
+    // Validate actionCanvas (required)
+    if (!routeJson.actionCanvas || !routeJson.actionCanvas.position) {
+      addError(routeJsonPath, `missing actionCanvas.position. Action canvas position is required`);
+      return null;
+    }
+
+    if (
+      typeof routeJson.actionCanvas.position.x !== "number" ||
+      typeof routeJson.actionCanvas.position.y !== "number"
+    ) {
+      addError(routeJsonPath, `invalid actionCanvas.position. x and y must be numbers`);
       return null;
     }
 
