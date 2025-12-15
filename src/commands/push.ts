@@ -3,6 +3,9 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { execSync } from "child_process";
+import { scanJobs } from "../utils/job-scanner.js";
+import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
+import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 
 interface Config {
   name: string;
@@ -48,6 +51,12 @@ interface PushSnapshot {
       position: { x: number; y: number };
     };
   }>;
+  jobs?: Array<{
+    id: string;
+    code: string;
+  }>;
+  services?: ServicesConfig;
+  assets?: AssetsConfig;
   createdAt: string;
 }
 
@@ -130,7 +139,10 @@ function readRouteJson(routeJsonPath: string): RouteJson | null {
   }
 }
 
-function readActionSource(actionPath: string, routeJsonPath: string): string | null {
+function readActionSource(
+  actionPath: string,
+  routeJsonPath: string
+): string | null {
   const fullPath = path.resolve(path.dirname(routeJsonPath), actionPath);
 
   if (!fs.existsSync(fullPath)) {
@@ -144,20 +156,30 @@ function readActionSource(actionPath: string, routeJsonPath: string): string | n
   }
 }
 
-function generatePushSnapshot(projectRoot: string, config: Config): PushSnapshot {
+function generatePushSnapshot(
+  projectRoot: string,
+  config: Config
+): PushSnapshot {
   const routesDir = path.join(projectRoot, "routes");
   const routes: PushSnapshot["routes"] = [];
 
+  // Scan routes
   if (fs.existsSync(routesDir)) {
-    const routeDirs = fs.readdirSync(routesDir, { withFileTypes: true })
-      .filter(dirent => dirent.isDirectory())
-      .map(dirent => dirent.name);
+    const routeDirs = fs
+      .readdirSync(routesDir, { withFileTypes: true })
+      .filter((dirent) => dirent.isDirectory())
+      .map((dirent) => dirent.name);
 
     for (const routeDir of routeDirs) {
       const routeJsonPath = path.join(routesDir, routeDir, "route.json");
       const routeJson = readRouteJson(routeJsonPath);
 
-      if (!routeJson || !routeJson.method || !routeJson.path || !routeJson.action) {
+      if (
+        !routeJson ||
+        !routeJson.method ||
+        !routeJson.path ||
+        !routeJson.action
+      ) {
         continue;
       }
 
@@ -198,11 +220,22 @@ function generatePushSnapshot(projectRoot: string, config: Config): PushSnapshot
     }
   }
 
+  // Scan jobs, services, assets
+  const jobs = scanJobs(projectRoot);
+  const services = scanServices(projectRoot);
+  const assets = scanAssets(projectRoot);
+
   return {
     project: {
       name: config.name,
     },
     routes,
+    jobs:
+      jobs.length > 0
+        ? jobs.map((j) => ({ id: j.id, code: j.code }))
+        : undefined,
+    services: services || undefined,
+    assets: assets || undefined,
     createdAt: new Date().toISOString(),
   };
 }
@@ -219,7 +252,7 @@ async function pushSnapshot(
     response = await fetch(url, {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${accessToken}`,
+        Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -228,7 +261,9 @@ async function pushSnapshot(
       }),
     });
   } catch (error: any) {
-    throw new Error(`Network error: ${error.message || "Failed to connect to server"}`);
+    throw new Error(
+      `Network error: ${error.message || "Failed to connect to server"}`
+    );
   }
 
   let apiResponse: BackendApiResponse;
@@ -239,7 +274,8 @@ async function pushSnapshot(
   }
 
   if (!response.ok || !apiResponse.success) {
-    const errorMessage = apiResponse.error || response.statusText || "Push failed";
+    const errorMessage =
+      apiResponse.error || response.statusText || "Push failed";
     throw new Error(errorMessage);
   }
 
@@ -298,4 +334,3 @@ async function pushCommand() {
 export const pushCommandDefinition = new Command("push")
   .description("Push project snapshot to BE Studio")
   .action(pushCommand);
-

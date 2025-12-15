@@ -1,6 +1,10 @@
 import { Command } from "commander";
 import fs from "fs";
 import path from "path";
+import { scanJobs } from "../utils/job-scanner.js";
+import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
+import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
+import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 
 interface Config {
   name: string;
@@ -27,6 +31,16 @@ interface StudioSnapshot {
       file: string;
       export: "default";
     };
+  }>;
+  jobs?: Array<{
+    id: string;
+    code: string;
+  }>;
+  services?: ServicesConfig;
+  assets?: AssetsConfig;
+  models?: Array<{
+    modelName: string;
+    schema: ModelDefinition["schema"];
   }>;
 }
 
@@ -79,20 +93,29 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     return routes;
   }
 
-  const routeDirs = fs.readdirSync(routesDir, { withFileTypes: true })
-    .filter(dirent => dirent.isDirectory())
-    .map(dirent => dirent.name);
+  const routeDirs = fs
+    .readdirSync(routesDir, { withFileTypes: true })
+    .filter((dirent) => dirent.isDirectory())
+    .map((dirent) => dirent.name);
 
   for (const routeDir of routeDirs) {
     const routeJsonPath = path.join(routesDir, routeDir, "route.json");
     const routeJson = readRouteJson(routeJsonPath);
 
-    if (!routeJson || !routeJson.method || !routeJson.path || !routeJson.action) {
+    if (
+      !routeJson ||
+      !routeJson.method ||
+      !routeJson.path ||
+      !routeJson.action
+    ) {
       continue;
     }
 
     // Resolve action path relative to route.json location
-    const actionFullPath = path.resolve(path.dirname(routeJsonPath), routeJson.action);
+    const actionFullPath = path.resolve(
+      path.dirname(routeJsonPath),
+      routeJson.action
+    );
     const actionRelativePath = getRelativePath(actionFullPath, projectRoot);
 
     // Generate route ID
@@ -120,6 +143,10 @@ function generateSnapshot(projectRoot: string): StudioSnapshot {
   }
 
   const routes = scanRoutes(projectRoot);
+  const jobs = scanJobs(projectRoot);
+  const services = scanServices(projectRoot);
+  const assets = scanAssets(projectRoot);
+  const models = scanModels(projectRoot);
 
   return {
     version: "1.0",
@@ -127,6 +154,19 @@ function generateSnapshot(projectRoot: string): StudioSnapshot {
       name: config.name,
     },
     routes,
+    jobs:
+      jobs.length > 0
+        ? jobs.map((j) => ({ id: j.id, code: j.code }))
+        : undefined,
+    services: services || undefined,
+    assets: assets || undefined,
+    models:
+      models.length > 0
+        ? models.map((m) => ({
+            modelName: m.modelName,
+            schema: m.schema,
+          }))
+        : undefined,
   };
 }
 
@@ -138,11 +178,7 @@ function writeSnapshot(snapshot: StudioSnapshot, outputPath: string): void {
     fs.mkdirSync(outputDir, { recursive: true });
   }
 
-  fs.writeFileSync(
-    outputPath,
-    JSON.stringify(snapshot, null, 2),
-    "utf-8"
-  );
+  fs.writeFileSync(outputPath, JSON.stringify(snapshot, null, 2), "utf-8");
 }
 
 function runSnapshot(options: { out?: string }) {
@@ -157,9 +193,22 @@ function runSnapshot(options: { out?: string }) {
 
   writeSnapshot(snapshot, outputPath);
 
-  const relativeOutputPath = path.relative(projectRoot, outputPath).replace(/\\/g, "/");
+  const relativeOutputPath = path
+    .relative(projectRoot, outputPath)
+    .replace(/\\/g, "/");
 
   console.log(`✔ Routes scanned: ${snapshot.routes.length}`);
+  console.log(`✔ Jobs scanned: ${snapshot.jobs?.length || 0}`);
+  if (snapshot.services) {
+    const serviceNames = Object.keys(snapshot.services);
+    console.log(
+      `✔ Services scanned: ${serviceNames.length} (${serviceNames.join(", ")})`
+    );
+  }
+  if (snapshot.assets) {
+    console.log(`✔ Assets config scanned`);
+  }
+  console.log(`✔ Models scanned: ${snapshot.models?.length || 0}`);
   console.log(`✔ Snapshot written: ${relativeOutputPath}`);
 }
 
@@ -167,4 +216,3 @@ export const snapshotCommand = new Command("snapshot")
   .option("--out <file>", "output file path")
   .description("Generate BE Studio project snapshot")
   .action(runSnapshot);
-

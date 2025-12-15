@@ -60,6 +60,15 @@ export const initCommand = new Command("init")
 `
     );
 
+    // Create optional directories
+    const optionalDirs = ["jobs", "services", "assets", "models"];
+    for (const dir of optionalDirs) {
+      const dirPath = path.join(target, dir);
+      if (!fs.existsSync(dirPath)) {
+        fs.mkdirSync(dirPath, { recursive: true });
+      }
+    }
+
     console.log(`✔ BE Studio project initialized`);
     console.log(`✔ Default route created: GET /hello`);
   });
