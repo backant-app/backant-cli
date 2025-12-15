@@ -6,6 +6,7 @@ import { execSync } from "child_process";
 import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
+import { scanModels } from "../utils/model-scanner.js";
 
 interface Config {
   name: string;
@@ -54,6 +55,10 @@ interface PushSnapshot {
   jobs?: Array<{
     id: string;
     code: string;
+  }>;
+  models?: Array<{
+    modelName: string;
+    schema: any;
   }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
@@ -170,8 +175,39 @@ function generatePushSnapshot(
       .filter((dirent) => dirent.isDirectory())
       .map((dirent) => dirent.name);
 
+    // Recursively collect all route.json files under routes/*
+    const collectRouteJsonFiles = (dir: string): string[] => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const files: string[] = [];
+
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          files.push(...collectRouteJsonFiles(fullPath));
+        } else if (entry.isFile() && entry.name === "route.json") {
+          files.push(fullPath);
+        }
+      }
+
+      return files;
+    };
+
+    const routeJsonPaths: string[] = [];
     for (const routeDir of routeDirs) {
-      const routeJsonPath = path.join(routesDir, routeDir, "route.json");
+      const baseDir = path.join(routesDir, routeDir);
+      routeJsonPaths.push(...collectRouteJsonFiles(baseDir));
+    }
+
+    // Auto-generate canvas positions if missing (aligned with backend snapshot import defaults)
+    const getDefaultRoutePosition = (
+      index: number
+    ): { x: number; y: number } => ({ x: 100, y: 100 + index * 150 });
+
+    const getDefaultActionPosition = (
+      index: number
+    ): { x: number; y: number } => ({ x: 400, y: 100 + index * 150 });
+
+    routeJsonPaths.forEach((routeJsonPath, index) => {
       const routeJson = readRouteJson(routeJsonPath);
 
       if (
@@ -180,28 +216,23 @@ function generatePushSnapshot(
         !routeJson.path ||
         !routeJson.action
       ) {
-        continue;
+        return;
       }
 
       // Read action source
       const actionSource = readActionSource(routeJson.action, routeJsonPath);
       if (!actionSource) {
-        continue;
+        return;
       }
 
-      // Generate route ID from directory name
-      const routeId = routeDir;
+      // Generate route ID from method + path (stable identifier)
+      const routeId = `${routeJson.method}:${routeJson.path}`;
 
-      // Validate canvas positions
-      if (!routeJson.canvas || !routeJson.canvas.position) {
-        console.error(`✖ ${routeJsonPath}: missing canvas.position`);
-        process.exit(1);
-      }
-
-      if (!routeJson.actionCanvas || !routeJson.actionCanvas.position) {
-        console.error(`✖ ${routeJsonPath}: missing actionCanvas.position`);
-        process.exit(1);
-      }
+      // Determine canvas positions (snapshot can override, otherwise auto-generate)
+      const routePosition =
+        routeJson.canvas?.position || getDefaultRoutePosition(index);
+      const actionPosition =
+        routeJson.actionCanvas?.position || getDefaultActionPosition(index);
 
       routes.push({
         id: routeId,
@@ -211,19 +242,20 @@ function generatePushSnapshot(
           source: actionSource,
         },
         canvas: {
-          position: routeJson.canvas.position,
+          position: routePosition,
         },
         actionCanvas: {
-          position: routeJson.actionCanvas.position,
+          position: actionPosition,
         },
       });
-    }
+    });
   }
 
-  // Scan jobs, services, assets
+  // Scan jobs, services, assets, models
   const jobs = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
+  const models = scanModels(projectRoot);
 
   return {
     project: {
@@ -233,6 +265,13 @@ function generatePushSnapshot(
     jobs:
       jobs.length > 0
         ? jobs.map((j) => ({ id: j.id, code: j.code }))
+        : undefined,
+    models:
+      models.length > 0
+        ? models.map((m) => ({
+            modelName: m.modelName,
+            schema: m.schema,
+          }))
         : undefined,
     services: services || undefined,
     assets: assets || undefined,

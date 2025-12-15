@@ -120,45 +120,7 @@ function validateRouteJson(routeJsonPath: string): RouteJson | null {
       return null;
     }
 
-    // Validate canvas (required)
-    if (!routeJson.canvas || !routeJson.canvas.position) {
-      addError(
-        routeJsonPath,
-        `missing canvas.position. Canvas position is required`
-      );
-      return null;
-    }
-
-    if (
-      typeof routeJson.canvas.position.x !== "number" ||
-      typeof routeJson.canvas.position.y !== "number"
-    ) {
-      addError(
-        routeJsonPath,
-        `invalid canvas.position. x and y must be numbers`
-      );
-      return null;
-    }
-
-    // Validate actionCanvas (required)
-    if (!routeJson.actionCanvas || !routeJson.actionCanvas.position) {
-      addError(
-        routeJsonPath,
-        `missing actionCanvas.position. Action canvas position is required`
-      );
-      return null;
-    }
-
-    if (
-      typeof routeJson.actionCanvas.position.x !== "number" ||
-      typeof routeJson.actionCanvas.position.y !== "number"
-    ) {
-      addError(
-        routeJsonPath,
-        `invalid actionCanvas.position. x and y must be numbers`
-      );
-      return null;
-    }
+    // Canvas is optional - will be auto-generated in snapshot if missing
 
     return routeJson;
   } catch (error: any) {
@@ -803,6 +765,22 @@ function checkServiceUsage(
   }
 }
 
+function collectRouteJsonFiles(dir: string): string[] {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const files: string[] = [];
+
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectRouteJsonFiles(fullPath));
+    } else if (entry.isFile() && entry.name === "route.json") {
+      files.push(fullPath);
+    }
+  }
+
+  return files;
+}
+
 function validateRoutes(projectRoot: string, config: Config): void {
   const routesDir = path.join(projectRoot, "routes");
 
@@ -810,13 +788,9 @@ function validateRoutes(projectRoot: string, config: Config): void {
     return;
   }
 
-  const routeDirs = fs
-    .readdirSync(routesDir, { withFileTypes: true })
-    .filter((dirent) => dirent.isDirectory())
-    .map((dirent) => dirent.name);
+  const routeJsonPaths = collectRouteJsonFiles(routesDir);
 
-  for (const routeDir of routeDirs) {
-    const routeJsonPath = path.join(routesDir, routeDir, "route.json");
+  for (const routeJsonPath of routeJsonPaths) {
     const routeJson = validateRouteJson(routeJsonPath);
 
     if (!routeJson) {

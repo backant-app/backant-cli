@@ -16,6 +16,12 @@ interface RouteJson {
   method: string;
   path: string;
   action: string;
+  canvas?: {
+    position?: { x: number; y: number };
+  };
+  actionCanvas?: {
+    position?: { x: number; y: number };
+  };
 }
 
 interface StudioSnapshot {
@@ -30,6 +36,12 @@ interface StudioSnapshot {
     action: {
       file: string;
       export: "default";
+    };
+    canvas?: {
+      position: { x: number; y: number };
+    };
+    actionCanvas?: {
+      position: { x: number; y: number };
     };
   }>;
   jobs?: Array<{
@@ -85,6 +97,22 @@ function getRelativePath(fullPath: string, projectRoot: string): string {
   return path.relative(projectRoot, fullPath).replace(/\\/g, "/");
 }
 
+function collectRouteJsonFiles(dir: string): string[] {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const files: string[] = [];
+
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectRouteJsonFiles(fullPath));
+    } else if (entry.isFile() && entry.name === "route.json") {
+      files.push(fullPath);
+    }
+  }
+
+  return files;
+}
+
 function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
   const routesDir = path.join(projectRoot, "routes");
   const routes: StudioSnapshot["routes"] = [];
@@ -93,13 +121,21 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     return routes;
   }
 
-  const routeDirs = fs
-    .readdirSync(routesDir, { withFileTypes: true })
-    .filter((dirent) => dirent.isDirectory())
-    .map((dirent) => dirent.name);
+  const routeJsonPaths = collectRouteJsonFiles(routesDir);
 
-  for (const routeDir of routeDirs) {
-    const routeJsonPath = path.join(routesDir, routeDir, "route.json");
+  // Generate default positions in a grid layout
+  const getDefaultRoutePosition = (index: number): { x: number; y: number } => {
+    return { x: 100, y: 100 + index * 150 };
+  };
+
+  const getDefaultActionPosition = (
+    index: number
+  ): { x: number; y: number } => {
+    return { x: 400, y: 100 + index * 150 };
+  };
+
+  for (let index = 0; index < routeJsonPaths.length; index++) {
+    const routeJsonPath = routeJsonPaths[index];
     const routeJson = readRouteJson(routeJsonPath);
 
     if (
@@ -121,6 +157,12 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
+    // Auto-generate canvas positions if missing
+    const routePosition =
+      routeJson.canvas?.position || getDefaultRoutePosition(index);
+    const actionPosition =
+      routeJson.actionCanvas?.position || getDefaultActionPosition(index);
+
     routes.push({
       id: routeId,
       method: routeJson.method,
@@ -128,6 +170,12 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
       action: {
         file: actionRelativePath,
         export: "default",
+      },
+      canvas: {
+        position: routePosition,
+      },
+      actionCanvas: {
+        position: actionPosition,
       },
     });
   }
