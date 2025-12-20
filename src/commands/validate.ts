@@ -452,6 +452,336 @@ function validateAssets(projectRoot: string): boolean {
   }
 }
 
+// Known rule types (for warning purposes, not strict validation)
+// Backend may support additional rule types - unknown types will generate warning but not error
+const KNOWN_RULE_TYPES = [
+  "required",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "enum",
+  "min",
+  "max",
+  "minDate",
+  "maxDate",
+  "minItems",
+  "maxItems",
+  "custom",
+];
+
+// Recursive field validation helper
+function validateFieldRecursive(
+  field: any,
+  fieldPath: string,
+  modelName: string,
+  depth: number = 0
+): boolean {
+  const MAX_DEPTH = 10;
+  if (depth > MAX_DEPTH) {
+    addError(
+      fieldPath,
+      `Field nesting depth exceeds maximum (${MAX_DEPTH})`
+    );
+    return false;
+  }
+
+  let isValid = true;
+
+  // Validate field.name
+  if (!field.name || typeof field.name !== "string") {
+    addError(fieldPath, "field.name is required and must be a string");
+    isValid = false;
+  }
+
+  // Validate field.type
+  const validFieldTypes = [
+    "string",
+    "number",
+    "boolean",
+    "date",
+    "object",
+    "array",
+    "objectId",
+  ];
+  if (!field.type || !validFieldTypes.includes(field.type)) {
+    addError(
+      fieldPath,
+      `field.type is required and must be one of: ${validFieldTypes.join(", ")}`
+    );
+    isValid = false;
+  }
+
+  // Validate rules (required, but can be empty array)
+  if (!field.hasOwnProperty("rules")) {
+    addError(fieldPath, `field.rules is required (can be empty array [])`);
+    isValid = false;
+  } else if (!Array.isArray(field.rules)) {
+    addError(fieldPath, "field.rules must be an array");
+    isValid = false;
+  } else {
+    // Validate each rule
+    for (let j = 0; j < field.rules.length; j++) {
+      const rule = field.rules[j];
+      const rulePath = `${fieldPath}.rules[${j}]`;
+
+      // rule.type is REQUIRED
+      if (!rule.type || typeof rule.type !== "string") {
+        addError(rulePath, "rule.type is required and must be a string");
+        isValid = false;
+        continue;
+      }
+
+      // Warn if unknown rule type (but don't fail - backend may support more)
+      if (!KNOWN_RULE_TYPES.includes(rule.type)) {
+        addWarning(
+          rulePath,
+          `Unknown rule type "${rule.type}" (backend may support it, but it's not in known types)`
+        );
+      }
+
+      // errorMessage, errorCode, errorStatus are OPTIONAL (backend has defaults)
+      if (rule.errorMessage !== undefined && typeof rule.errorMessage !== "string") {
+        addError(rulePath, "rule.errorMessage must be a string if provided");
+        isValid = false;
+      }
+
+      if (rule.errorCode !== undefined && typeof rule.errorCode !== "string") {
+        addError(rulePath, "rule.errorCode must be a string if provided");
+        isValid = false;
+      }
+
+      if (rule.errorStatus !== undefined && typeof rule.errorStatus !== "number") {
+        addError(rulePath, "rule.errorStatus must be a number if provided");
+        isValid = false;
+      }
+
+      // Validate rule.value based on rule type (if present)
+      if (rule.value !== undefined) {
+        if (
+          ["minLength", "maxLength", "min", "max", "minItems", "maxItems"].includes(
+            rule.type
+          ) &&
+          typeof rule.value !== "number"
+        ) {
+          addError(
+            rulePath,
+            `rule.value must be a number for rule type '${rule.type}'`
+          );
+          isValid = false;
+        }
+
+        if (rule.type === "enum" && (!Array.isArray(rule.value) || rule.value.length === 0)) {
+          addError(
+            rulePath,
+            "rule.value must be a non-empty array for rule type 'enum'"
+          );
+          isValid = false;
+        }
+
+        if (rule.type === "pattern" && typeof rule.value !== "string") {
+          addError(
+            rulePath,
+            "rule.value must be a string (regex pattern) for rule type 'pattern'"
+          );
+          isValid = false;
+        }
+      }
+    }
+  }
+
+  // Validate default value (type checking - flexible for dates)
+  if (field.default !== undefined) {
+    const fieldType = field.type;
+    if (fieldType === "string" && typeof field.default !== "string") {
+      addError(
+        fieldPath,
+        "field.default must be a string when field.type is 'string'"
+      );
+      isValid = false;
+    } else if (fieldType === "number" && typeof field.default !== "number") {
+      addError(
+        fieldPath,
+        "field.default must be a number when field.type is 'number'"
+      );
+      isValid = false;
+    } else if (
+      fieldType === "boolean" &&
+      typeof field.default !== "boolean"
+    ) {
+      addError(
+        fieldPath,
+        "field.default must be a boolean when field.type is 'boolean'"
+      );
+      isValid = false;
+    } else if (fieldType === "date") {
+      // Date defaults: string (ISO), Date object, or number (timestamp) - all valid
+      if (
+        typeof field.default !== "string" &&
+        typeof field.default !== "number" &&
+        !(field.default instanceof Date)
+      ) {
+        addError(
+          fieldPath,
+          "field.default for date type must be a string (ISO date), number (timestamp), or Date object"
+        );
+        isValid = false;
+      }
+    } else if (fieldType === "array" && !Array.isArray(field.default)) {
+      addError(
+        fieldPath,
+        "field.default must be an array when field.type is 'array'"
+      );
+      isValid = false;
+    } else if (fieldType === "object" && typeof field.default !== "object") {
+      addError(
+        fieldPath,
+        "field.default must be an object when field.type is 'object'"
+      );
+      isValid = false;
+    } else if (fieldType === "objectId" && typeof field.default !== "string") {
+      addError(
+        fieldPath,
+        "field.default must be a string (ObjectId) when field.type is 'objectId'"
+      );
+      isValid = false;
+    }
+  }
+
+  // Validate transformations (optional)
+  if (field.transformations !== undefined) {
+    if (!Array.isArray(field.transformations)) {
+      addError(fieldPath, "field.transformations must be an array if provided");
+      isValid = false;
+    } else {
+      for (let k = 0; k < field.transformations.length; k++) {
+        const transformation = field.transformations[k];
+        const transPath = `${fieldPath}.transformations[${k}]`;
+
+        if (typeof transformation === "string") {
+          // Legacy format: string (e.g., "trim")
+          if (!["trim", "lowercase", "uppercase"].includes(transformation)) {
+            addError(
+              transPath,
+              `transformation must be one of: trim, lowercase, uppercase`
+            );
+            isValid = false;
+          }
+        } else if (typeof transformation === "object" && transformation !== null) {
+          // Canonical format: object with type and apply
+          if (!["trim", "lowercase", "uppercase"].includes(transformation.type)) {
+            addError(
+              transPath,
+              `transformation.type must be one of: trim, lowercase, uppercase`
+            );
+            isValid = false;
+          }
+          if (
+            transformation.apply !== "beforeValidation" &&
+            transformation.apply !== "afterValidation"
+          ) {
+            addError(
+              transPath,
+              `transformation.apply must be either "beforeValidation" or "afterValidation"`
+            );
+            isValid = false;
+          }
+        } else {
+          addError(
+            transPath,
+            "transformation must be a string or object with type and apply"
+          );
+          isValid = false;
+        }
+      }
+    }
+  }
+
+  // Validate appliesTo (optional)
+  if (field.appliesTo !== undefined) {
+    if (field.appliesTo !== "all" && field.appliesTo !== "new") {
+      addError(
+        fieldPath,
+        "field.appliesTo must be either 'all' or 'new' if provided"
+      );
+      isValid = false;
+    }
+  }
+
+  // Validate uniqueConstraint (optional)
+  if (field.uniqueConstraint !== undefined) {
+    if (typeof field.uniqueConstraint !== "object" || field.uniqueConstraint === null) {
+      addError(fieldPath, "field.uniqueConstraint must be an object if provided");
+      isValid = false;
+    } else {
+      if (
+        !field.uniqueConstraint.fields ||
+        !Array.isArray(field.uniqueConstraint.fields)
+      ) {
+        addError(
+          fieldPath,
+          "field.uniqueConstraint.fields is required and must be an array"
+        );
+        isValid = false;
+      } else if (field.uniqueConstraint.fields.length === 0) {
+        addError(
+          fieldPath,
+          "field.uniqueConstraint.fields must contain at least one field name"
+        );
+        isValid = false;
+      }
+
+      if (
+        field.uniqueConstraint.scopeFields !== undefined &&
+        !Array.isArray(field.uniqueConstraint.scopeFields)
+      ) {
+        addError(
+          fieldPath,
+          "field.uniqueConstraint.scopeFields must be an array if provided"
+        );
+        isValid = false;
+      }
+    }
+  }
+
+  // Validate ref (optional, for objectId)
+  if (field.ref !== undefined) {
+    if (typeof field.ref !== "string") {
+      addError(fieldPath, "field.ref must be a string if provided");
+      isValid = false;
+    }
+  }
+
+  // Recursive validation for nested structures
+  if (field.type === "array" && field.items) {
+    const itemsPath = `${fieldPath}.items`;
+    if (!validateFieldRecursive(field.items, itemsPath, modelName, depth + 1)) {
+      isValid = false;
+    }
+  }
+
+  if (field.type === "object" && field.schema) {
+    if (!Array.isArray(field.schema)) {
+      addError(
+        fieldPath,
+        "field.schema must be an array when field.type is 'object'"
+      );
+      isValid = false;
+    } else {
+      for (let k = 0; k < field.schema.length; k++) {
+        const nestedField = field.schema[k];
+        const nestedPath = `${fieldPath}.schema[${k}]`;
+        if (
+          !validateFieldRecursive(nestedField, nestedPath, modelName, depth + 1)
+        ) {
+          isValid = false;
+        }
+      }
+    }
+  }
+
+  return isValid;
+}
+
 function validateModel(
   modelPath: string,
   modelName: string,
@@ -462,6 +792,16 @@ function validateModel(
     addError(
       `models/${modelName}/model.json`,
       "modelName is required and must be a string"
+    );
+    return false;
+  }
+
+  // Validate modelName format (must start with uppercase letter, alphanumeric only)
+  const modelNameTrimmed = schema.modelName.trim();
+  if (!/^[A-Z][a-zA-Z0-9]*$/.test(modelNameTrimmed)) {
+    addError(
+      `models/${modelName}/model.json`,
+      "modelName must start with uppercase letter and contain only alphanumeric characters"
     );
     return false;
   }
@@ -484,77 +824,18 @@ function validateModel(
     return false;
   }
 
-  // Validate each field
-  const validFieldTypes = [
-    "string",
-    "number",
-    "boolean",
-    "date",
-    "object",
-    "array",
-    "objectId",
-  ];
-
+  // Validate each field (using recursive helper)
+  let isValid = true;
   for (let i = 0; i < schema.fields.length; i++) {
     const field = schema.fields[i];
-    const fieldPath = `models/${modelName}/model.json (field[${i}])`;
-
-    // Field name required
-    if (!field.name || typeof field.name !== "string") {
-      addError(fieldPath, "field.name is required and must be a string");
-      return false;
+    const fieldPath = `models/${modelName}/model.json (field[${i}] "${field.name || "?"}")`;
+    if (!validateFieldRecursive(field, fieldPath, modelName, 0)) {
+      isValid = false;
     }
+  }
 
-    // Field type required
-    if (!field.type || !validFieldTypes.includes(field.type)) {
-      addError(
-        fieldPath,
-        `field.type is required and must be one of: ${validFieldTypes.join(
-          ", "
-        )}`
-      );
-      return false;
-    }
-
-    // Rules required (but can be empty array)
-    if (!field.hasOwnProperty("rules")) {
-      addError(fieldPath, `field.rules is required (can be empty array [])`);
-      return false;
-    }
-
-    if (!Array.isArray(field.rules)) {
-      addError(fieldPath, "field.rules must be an array");
-      return false;
-    }
-
-    // Validate each rule (if not empty)
-    for (let j = 0; j < field.rules.length; j++) {
-      const rule = field.rules[j];
-      const rulePath = `models/${modelName}/model.json (field[${i}].rules[${j}])`;
-
-      if (!rule.type || typeof rule.type !== "string") {
-        addError(rulePath, "rule.type is required and must be a string");
-        return false;
-      }
-
-      if (!rule.errorMessage || typeof rule.errorMessage !== "string") {
-        addError(
-          rulePath,
-          "rule.errorMessage is required and must be a string"
-        );
-        return false;
-      }
-
-      if (!rule.errorCode || typeof rule.errorCode !== "string") {
-        addError(rulePath, "rule.errorCode is required and must be a string");
-        return false;
-      }
-
-      if (!rule.errorStatus || typeof rule.errorStatus !== "number") {
-        addError(rulePath, "rule.errorStatus is required and must be a number");
-        return false;
-      }
-    }
+  if (!isValid) {
+    return false;
   }
 
   // Validate indexes (optional, but if present must be array)
@@ -576,8 +857,21 @@ function validateModel(
         return false;
       }
 
+      if (index.fields.length === 0) {
+        addError(
+          indexPath,
+          "index.fields must contain at least one field name"
+        );
+        return false;
+      }
+
       if (index.unique !== undefined && typeof index.unique !== "boolean") {
         addError(indexPath, "index.unique must be a boolean if provided");
+        return false;
+      }
+
+      if (index.name !== undefined && typeof index.name !== "string") {
+        addError(indexPath, "index.name must be a string if provided");
         return false;
       }
     }
@@ -591,6 +885,70 @@ function validateModel(
         "uniqueConstraints must be an array if provided"
       );
       return false;
+    }
+
+    for (let i = 0; i < schema.uniqueConstraints.length; i++) {
+      const constraint = schema.uniqueConstraints[i];
+      const constraintPath = `models/${modelName}/model.json (uniqueConstraints[${i}])`;
+
+      if (!constraint.fields || !Array.isArray(constraint.fields)) {
+        addError(
+          constraintPath,
+          "uniqueConstraint.fields is required and must be an array"
+        );
+        return false;
+      }
+
+      if (constraint.fields.length === 0) {
+        addError(
+          constraintPath,
+          "uniqueConstraint.fields must contain at least one field name"
+        );
+        return false;
+      }
+
+      if (
+        constraint.scopeFields !== undefined &&
+        !Array.isArray(constraint.scopeFields)
+      ) {
+        addError(
+          constraintPath,
+          "uniqueConstraint.scopeFields must be an array if provided"
+        );
+        return false;
+      }
+
+      if (
+        constraint.message !== undefined &&
+        typeof constraint.message !== "string"
+      ) {
+        addError(
+          constraintPath,
+          "uniqueConstraint.message must be a string if provided"
+        );
+        return false;
+      }
+
+      if (constraint.code !== undefined && typeof constraint.code !== "string") {
+        addError(
+          constraintPath,
+          "uniqueConstraint.code must be a string if provided"
+        );
+        return false;
+      }
+
+      if (
+        constraint.status !== undefined &&
+        (typeof constraint.status !== "number" ||
+          constraint.status < 100 ||
+          constraint.status > 599)
+      ) {
+        addError(
+          constraintPath,
+          "uniqueConstraint.status must be a valid HTTP status code (100-599) if provided"
+        );
+        return false;
+      }
     }
   }
 
@@ -638,12 +996,89 @@ function validateModel(
     }
   }
 
+  // Validate hooks (optional, but if present must be object)
+  if (schema.hooks !== undefined) {
+    if (typeof schema.hooks !== "object" || schema.hooks === null) {
+      addError(
+        `models/${modelName}/model.json`,
+        "hooks must be an object if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.hooks.beforeCreate !== undefined &&
+      typeof schema.hooks.beforeCreate !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "hooks.beforeCreate must be a string (action ID) if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.hooks.beforeUpdate !== undefined &&
+      typeof schema.hooks.beforeUpdate !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "hooks.beforeUpdate must be a string (action ID) if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.hooks.beforeDelete !== undefined &&
+      typeof schema.hooks.beforeDelete !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "hooks.beforeDelete must be a string (action ID) if provided"
+      );
+      return false;
+    }
+  }
+
   // Validate metadata (optional, but if present must be object)
   if (schema.metadata !== undefined) {
     if (typeof schema.metadata !== "object" || schema.metadata === null) {
       addError(
         `models/${modelName}/model.json`,
         "metadata must be an object if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.metadata.description !== undefined &&
+      typeof schema.metadata.description !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "metadata.description must be a string if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.metadata.icon !== undefined &&
+      typeof schema.metadata.icon !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "metadata.icon must be a string if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.metadata.color !== undefined &&
+      typeof schema.metadata.color !== "string"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "metadata.color must be a string if provided"
       );
       return false;
     }
@@ -674,6 +1109,39 @@ function validateModel(
       addError(
         `models/${modelName}/model.json`,
         "canvas.position.x and canvas.position.y must be numbers"
+      );
+      return false;
+    }
+
+    if (
+      schema.canvas.collapsed !== undefined &&
+      typeof schema.canvas.collapsed !== "boolean"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "canvas.collapsed must be a boolean if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.canvas.width !== undefined &&
+      typeof schema.canvas.width !== "number"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "canvas.width must be a number if provided"
+      );
+      return false;
+    }
+
+    if (
+      schema.canvas.height !== undefined &&
+      typeof schema.canvas.height !== "number"
+    ) {
+      addError(
+        `models/${modelName}/model.json`,
+        "canvas.height must be a number if provided"
       );
       return false;
     }
