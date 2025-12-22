@@ -183,6 +183,121 @@ function validateActionFile(
   return true;
 }
 
+function validateConfigFile(
+  actionPath: string,
+  routeJsonPath: string
+): boolean {
+  // config.ts should be in the same directory as the action file
+  const actionDir = path.dirname(
+    path.resolve(path.dirname(routeJsonPath), actionPath)
+  );
+  const configPath = path.join(actionDir, "config.ts");
+
+  // Config is optional - no error if missing
+  if (!fs.existsSync(configPath)) {
+    return true;
+  }
+
+  const content = fs.readFileSync(configPath, "utf-8");
+
+  // 1. Check for export const pattern
+  const exportConstRegex = /export\s+const\s+\w+\s*=/;
+  if (!exportConstRegex.test(content)) {
+    addError(
+      configPath,
+      "config.ts must use 'export const' format (e.g., export const total_chars = { value: 3500, options: {...} })"
+    );
+    return false;
+  }
+
+  // 2. Check for { value, options } pattern (more flexible regex)
+  // Look for object with both value and options properties
+  const hasValueAndOptions =
+    /value\s*[:=]/.test(content) && /options\s*[:=]/.test(content);
+  if (!hasValueAndOptions) {
+    addError(
+      configPath,
+      "config fields must have { value, options } structure"
+    );
+    return false;
+  }
+
+  // 3. Check for options.type
+  const typePattern = /options\s*:\s*\{[^}]*type\s*:/;
+  if (!typePattern.test(content)) {
+    addError(configPath, "config fields must have options.type");
+    return false;
+  }
+
+  // 4. Check for options.label
+  const labelPattern = /options\s*:\s*\{[^}]*label\s*:/;
+  if (!labelPattern.test(content)) {
+    addError(configPath, "config fields must have options.label");
+    return false;
+  }
+
+  // 5. Check for valid type values
+  const validTypes = ["number", "string", "boolean", "select"];
+  const typeMatches = content.matchAll(/type\s*:\s*["']([^"']+)["']/g);
+  for (const match of typeMatches) {
+    const typeValue = match[1];
+    if (!validTypes.includes(typeValue)) {
+      addError(
+        configPath,
+        `options.type must be one of: ${validTypes.join(
+          ", "
+        )}. Found: "${typeValue}"`
+      );
+      return false;
+    }
+  }
+
+  // 6. Check for value type consistency (basic check)
+  // If type is "number", value should be a number
+  // If type is "string", value should be a string
+  // If type is "boolean", value should be a boolean
+  // If type is "select", value should be in choices array
+  const configFields = content.matchAll(
+    /export\s+const\s+(\w+)\s*=\s*\{[^}]*value\s*:\s*([^,}]+)[^}]*options\s*:\s*\{[^}]*type\s*:\s*["']([^"']+)["']/gs
+  );
+  for (const match of configFields) {
+    const fieldName = match[1];
+    const valueStr = match[2].trim();
+    const typeValue = match[3];
+
+    // Basic type checking
+    if (typeValue === "number") {
+      const numValue = parseFloat(valueStr);
+      if (isNaN(numValue)) {
+        addError(
+          configPath,
+          `Field "${fieldName}": value must be a number when options.type is "number"`
+        );
+        return false;
+      }
+    } else if (typeValue === "string") {
+      if (!valueStr.startsWith('"') && !valueStr.startsWith("'")) {
+        addError(
+          configPath,
+          `Field "${fieldName}": value must be a string when options.type is "string"`
+        );
+        return false;
+      }
+    } else if (typeValue === "boolean") {
+      if (valueStr !== "true" && valueStr !== "false") {
+        addError(
+          configPath,
+          `Field "${fieldName}": value must be true or false when options.type is "boolean"`
+        );
+        return false;
+      }
+    }
+    // select type validation is more complex (needs choices array), skip for now
+  }
+
+  return true;
+}
+
 function validateTypeScript(projectRoot: string): void {
   try {
     // Try tsc --noEmit for syntax checking
@@ -1306,6 +1421,9 @@ function validateRoutes(projectRoot: string, config: Config): void {
 
     if (actionValid) {
       stats.actions++;
+
+      // Validate config.ts if it exists (optional, but must be valid if present)
+      validateConfigFile(actionRelativePath, routeJsonPath);
 
       // Job references are now validated separately via validateJobs()
 

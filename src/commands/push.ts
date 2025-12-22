@@ -45,6 +45,7 @@ interface PushSnapshot {
     path: string;
     action: {
       source: string;
+      configCode?: string; // Optional config.ts content
     };
     canvas: {
       position: { x: number; y: number };
@@ -162,6 +163,27 @@ function readActionSource(
   }
 }
 
+function readActionConfig(
+  actionPath: string,
+  routeJsonPath: string
+): string | null {
+  // config.ts should be in the same directory as the action file
+  const actionDir = path.dirname(
+    path.resolve(path.dirname(routeJsonPath), actionPath)
+  );
+  const configPath = path.join(actionDir, "config.ts");
+
+  if (!fs.existsSync(configPath)) {
+    return null;
+  }
+
+  try {
+    return fs.readFileSync(configPath, "utf-8");
+  } catch {
+    return null;
+  }
+}
+
 function generatePushSnapshot(
   projectRoot: string,
   config: Config
@@ -226,6 +248,9 @@ function generatePushSnapshot(
         return;
       }
 
+      // Read action config (config.ts) if it exists
+      const configCode = readActionConfig(routeJson.action, routeJsonPath);
+
       // Generate route ID from method + path (stable identifier)
       const routeId = `${routeJson.method}:${routeJson.path}`;
 
@@ -241,6 +266,7 @@ function generatePushSnapshot(
         path: routeJson.path,
         action: {
           source: actionSource,
+          ...(configCode && { configCode }), // Include configCode if it exists
         },
         canvas: {
           position: routePosition,
