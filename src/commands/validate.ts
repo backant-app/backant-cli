@@ -478,10 +478,7 @@ function validateFieldRecursive(
 ): boolean {
   const MAX_DEPTH = 10;
   if (depth > MAX_DEPTH) {
-    addError(
-      fieldPath,
-      `Field nesting depth exceeds maximum (${MAX_DEPTH})`
-    );
+    addError(fieldPath, `Field nesting depth exceeds maximum (${MAX_DEPTH})`);
     return false;
   }
 
@@ -540,7 +537,10 @@ function validateFieldRecursive(
       }
 
       // errorMessage, errorCode, errorStatus are OPTIONAL (backend has defaults)
-      if (rule.errorMessage !== undefined && typeof rule.errorMessage !== "string") {
+      if (
+        rule.errorMessage !== undefined &&
+        typeof rule.errorMessage !== "string"
+      ) {
         addError(rulePath, "rule.errorMessage must be a string if provided");
         isValid = false;
       }
@@ -550,7 +550,10 @@ function validateFieldRecursive(
         isValid = false;
       }
 
-      if (rule.errorStatus !== undefined && typeof rule.errorStatus !== "number") {
+      if (
+        rule.errorStatus !== undefined &&
+        typeof rule.errorStatus !== "number"
+      ) {
         addError(rulePath, "rule.errorStatus must be a number if provided");
         isValid = false;
       }
@@ -558,9 +561,14 @@ function validateFieldRecursive(
       // Validate rule.value based on rule type (if present)
       if (rule.value !== undefined) {
         if (
-          ["minLength", "maxLength", "min", "max", "minItems", "maxItems"].includes(
-            rule.type
-          ) &&
+          [
+            "minLength",
+            "maxLength",
+            "min",
+            "max",
+            "minItems",
+            "maxItems",
+          ].includes(rule.type) &&
           typeof rule.value !== "number"
         ) {
           addError(
@@ -570,7 +578,10 @@ function validateFieldRecursive(
           isValid = false;
         }
 
-        if (rule.type === "enum" && (!Array.isArray(rule.value) || rule.value.length === 0)) {
+        if (
+          rule.type === "enum" &&
+          (!Array.isArray(rule.value) || rule.value.length === 0)
+        ) {
           addError(
             rulePath,
             "rule.value must be a non-empty array for rule type 'enum'"
@@ -604,10 +615,7 @@ function validateFieldRecursive(
         "field.default must be a number when field.type is 'number'"
       );
       isValid = false;
-    } else if (
-      fieldType === "boolean" &&
-      typeof field.default !== "boolean"
-    ) {
+    } else if (fieldType === "boolean" && typeof field.default !== "boolean") {
       addError(
         fieldPath,
         "field.default must be a boolean when field.type is 'boolean'"
@@ -666,9 +674,14 @@ function validateFieldRecursive(
             );
             isValid = false;
           }
-        } else if (typeof transformation === "object" && transformation !== null) {
+        } else if (
+          typeof transformation === "object" &&
+          transformation !== null
+        ) {
           // Canonical format: object with type and apply
-          if (!["trim", "lowercase", "uppercase"].includes(transformation.type)) {
+          if (
+            !["trim", "lowercase", "uppercase"].includes(transformation.type)
+          ) {
             addError(
               transPath,
               `transformation.type must be one of: trim, lowercase, uppercase`
@@ -709,8 +722,14 @@ function validateFieldRecursive(
 
   // Validate uniqueConstraint (optional)
   if (field.uniqueConstraint !== undefined) {
-    if (typeof field.uniqueConstraint !== "object" || field.uniqueConstraint === null) {
-      addError(fieldPath, "field.uniqueConstraint must be an object if provided");
+    if (
+      typeof field.uniqueConstraint !== "object" ||
+      field.uniqueConstraint === null
+    ) {
+      addError(
+        fieldPath,
+        "field.uniqueConstraint must be an object if provided"
+      );
       isValid = false;
     } else {
       if (
@@ -806,6 +825,15 @@ function validateModel(
     return false;
   }
 
+  // Validate that directory name (lowercase) matches modelName (lowercase)
+  if (modelName.toLowerCase() !== schema.modelName.toLowerCase()) {
+    addError(
+      `models/${modelName}/model.json`,
+      `modelName mismatch: directory name "${modelName}" (lowercase) must match schema.modelName "${schema.modelName}" (lowercase)`
+    );
+    return false;
+  }
+
   // Validate fields (required, must be array)
   if (!schema.fields || !Array.isArray(schema.fields)) {
     addError(
@@ -828,7 +856,9 @@ function validateModel(
   let isValid = true;
   for (let i = 0; i < schema.fields.length; i++) {
     const field = schema.fields[i];
-    const fieldPath = `models/${modelName}/model.json (field[${i}] "${field.name || "?"}")`;
+    const fieldPath = `models/${modelName}/model.json (field[${i}] "${
+      field.name || "?"
+    }")`;
     if (!validateFieldRecursive(field, fieldPath, modelName, 0)) {
       isValid = false;
     }
@@ -929,7 +959,10 @@ function validateModel(
         return false;
       }
 
-      if (constraint.code !== undefined && typeof constraint.code !== "string") {
+      if (
+        constraint.code !== undefined &&
+        typeof constraint.code !== "string"
+      ) {
         addError(
           constraintPath,
           "uniqueConstraint.code must be a string if provided"

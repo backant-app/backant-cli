@@ -7,6 +7,7 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels } from "../utils/model-scanner.js";
+import { generateLiveModels } from "../utils/live-models-generator.js";
 
 interface Config {
   name: string;
@@ -361,6 +362,63 @@ async function pushCommand() {
     console.log("✔ Snapshot pushed successfully");
     console.log(`✔ Server ID: ${result.serverId}`);
     console.log(`✔ Version: ${result.version}`);
+
+    // 6. Save snapshot to file (after successful push)
+    const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+    const snapshotDir = path.dirname(snapshotPath);
+
+    if (!fs.existsSync(snapshotDir)) {
+      fs.mkdirSync(snapshotDir, { recursive: true });
+    }
+
+    // Convert PushSnapshot to file format (add version info)
+    const snapshotToSave = {
+      ...snapshot,
+      version: result.version,
+      serverId: result.serverId,
+      pushedAt: new Date().toISOString(),
+    };
+
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify(snapshotToSave, null, 2),
+      "utf-8"
+    );
+
+    const relativePath = path
+      .relative(projectRoot, snapshotPath)
+      .replace(/\\/g, "/");
+    console.log(`✔ Snapshot saved: ${relativePath}`);
+
+    // 7. Generate LiveModels if models exist
+    if (snapshot.models && snapshot.models.length > 0) {
+      console.log("📝 Generating LiveModels...");
+
+      const liveModelsPath = path.join(
+        projectRoot,
+        ".bestudio",
+        "live-models.ts"
+      );
+
+      // Extract base URL from apiUrl (remove /api suffix if exists)
+      let baseUrl = auth.apiUrl;
+      if (baseUrl.endsWith("/api")) {
+        baseUrl = baseUrl.slice(0, -4);
+      }
+
+      const liveModelsContent = generateLiveModels(
+        snapshot.models,
+        result.serverId,
+        baseUrl
+      );
+
+      fs.writeFileSync(liveModelsPath, liveModelsContent, "utf-8");
+
+      const liveModelsRelativePath = path
+        .relative(projectRoot, liveModelsPath)
+        .replace(/\\/g, "/");
+      console.log(`✔ LiveModels generated: ${liveModelsRelativePath}`);
+    }
   } catch (error: any) {
     console.error("✖ Push failed");
     if (error.message) {

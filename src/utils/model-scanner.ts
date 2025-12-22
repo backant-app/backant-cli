@@ -111,18 +111,19 @@ export function scanModels(projectRoot: string): ModelDefinition[] {
       const content = fs.readFileSync(modelFilePath, "utf-8");
       const schema = JSON.parse(content);
 
-      // Validate that modelName in schema matches directory name
-      if (schema.modelName && schema.modelName !== modelDir) {
+      // Use schema.modelName as source of truth (no fallback)
+      if (!schema.modelName) {
         console.warn(
-          `⚠ models/${modelDir}/model.json\n  → modelName mismatch: schema.modelName="${schema.modelName}" but directory="${modelDir}", using directory name`
+          `⚠ models/${modelDir}/model.json\n  → modelName is missing in schema, skipping`
         );
+        continue;
       }
 
       models.push({
-        modelName: modelDir, // Use directory name as source of truth
+        modelName: schema.modelName, // Use schema.modelName
         schema: {
           ...schema,
-          modelName: modelDir, // Ensure modelName matches directory
+          modelName: schema.modelName, // Keep original modelName from schema
         },
         filePath: relativePath,
       });
