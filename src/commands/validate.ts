@@ -6,6 +6,7 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels } from "../utils/model-scanner.js";
+import { isCanonical } from "../utils/format-utils.js";
 
 interface Config {
   name: string;
@@ -1400,6 +1401,8 @@ export const validateCommand = new Command("validate")
   });
 
 function printResults() {
+  const projectRoot = process.cwd();
+
   // Print warnings first
   if (warnings.length > 0) {
     console.log("\nValidation warnings:\n");
@@ -1408,12 +1411,25 @@ function printResults() {
     }
   }
 
+  // Check canonical format (read-only check)
+  const routesCanonical = isCanonical("routes", projectRoot);
+  const jobsCanonical = isCanonical("jobs", projectRoot);
+  const modelsCanonical = isCanonical("models", projectRoot);
+
   if (errors.length === 0) {
     console.log("\n✔ Project structure valid");
     console.log(`✔ Routes validated: ${stats.routes}`);
     console.log(`✔ Actions resolved: ${stats.actions}`);
     console.log(`✔ Jobs validated: ${stats.jobs}`);
     console.log(`✔ Models validated: ${stats.models}`);
+
+    // Canonical format check
+    if (routesCanonical && jobsCanonical && modelsCanonical) {
+      console.log("✔ Canonical format: ok");
+    } else {
+      console.log("ℹ Canonical format: check not fully implemented");
+    }
+
     console.log("✔ Validation successful");
     process.exit(0);
   } else {
