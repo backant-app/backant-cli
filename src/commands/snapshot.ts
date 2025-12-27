@@ -9,6 +9,12 @@ import {
   calculateDomainHash,
   calculateAlgorithmHash,
 } from "../utils/hash-utils.js";
+import {
+  canonicalizeRoutes,
+  canonicalizeJobs,
+  canonicalizeModels,
+  canonicalizeActions,
+} from "../utils/format-utils.js";
 
 interface Config {
   name: string;
@@ -342,12 +348,12 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
     project: {
       name: config.name,
     },
-    routes,
-    actions,
-    jobs: jobs.length > 0 ? jobs : undefined,
+    routes: canonicalizeRoutes(routes),
+    actions: actions ? canonicalizeActions(actions) : undefined,
+    jobs: jobs.length > 0 ? canonicalizeJobs(jobs) : undefined,
     services: services || undefined,
     assets: assets || undefined,
-    models: models.length > 0 ? models : undefined,
+    models: models.length > 0 ? canonicalizeModels(models) : undefined,
     hashes: {
       routes: routesHash,
       ...(actionsHash && { actions: actionsHash }),

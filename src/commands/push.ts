@@ -22,6 +22,9 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
   id: string;
   method: string;
   path: string;
+  file: {
+    entry: string;
+  };
   action: {
     file: string;
     export: "default";
@@ -32,6 +35,9 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
     id: string;
     method: string;
     path: string;
+    file: {
+      entry: string;
+    };
     action: {
       file: string;
       export: "default";
@@ -85,10 +91,17 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
+    const routeJsonRelativePath = path
+      .relative(projectRoot, routeJsonPath)
+      .replace(/\\/g, "/");
+
     routes.push({
       id: routeId,
       method: routeJson.method,
       path: routeJson.path,
+      file: {
+        entry: routeJsonRelativePath,
+      },
       action: {
         file: actionRelativePath,
         export: "default",
@@ -129,17 +142,32 @@ interface PushSnapshot {
     method: string;
     path: string;
     actionId?: string; // Reference to action ID
+    file: {
+      entry: string;
+    };
   }>;
   actions?: Array<{
     id: string;
     code: string;
     configCode?: string;
+    file: {
+      entry: string;
+    };
   }>;
   jobs?: Array<{
     id: string;
     code: string;
+    file: {
+      entry: string;
+    };
   }>;
-  models?: ModelDefinition[];
+  models?: Array<
+    ModelDefinition & {
+      file: {
+        entry: string;
+      };
+    }
+  >;
   services?: ServicesConfig;
   assets?: AssetsConfig;
   createdAt: string;
@@ -304,7 +332,7 @@ function generatePushSnapshot(
   const routes: PushSnapshot["routes"] = [];
   const actionsMap = new Map<
     string,
-    { id: string; code: string; configCode?: string }
+    { id: string; code: string; configCode?: string; file: { entry: string } }
   >();
 
   // Scan routes
@@ -364,21 +392,39 @@ function generatePushSnapshot(
       // Generate action ID from route ID (for now, can be improved later)
       const actionId = `action-${routeId}`;
 
+      // Calculate file paths
+      const routeJsonRelativePath = path
+        .relative(projectRoot, routeJsonPath)
+        .replace(/\\/g, "/");
+      const actionFullPath = path.resolve(
+        path.dirname(routeJsonPath),
+        routeJson.action
+      );
+      const actionRelativePath = path
+        .relative(projectRoot, actionFullPath)
+        .replace(/\\/g, "/");
+
       // Add action to map (deduplicate by actionId)
       if (!actionsMap.has(actionId)) {
         actionsMap.set(actionId, {
           id: actionId,
           code: actionSource,
           ...(configCode && { configCode }),
+          file: {
+            entry: actionRelativePath,
+          },
         });
       }
 
-      // Add route with actionId reference
+      // Add route with actionId reference and file.entry
       routes.push({
         id: routeId,
         method: routeJson.method,
         path: routeJson.path,
         actionId,
+        file: {
+          entry: routeJsonRelativePath,
+        },
       });
     });
   }
@@ -402,9 +448,23 @@ function generatePushSnapshot(
     actions,
     jobs:
       jobs.length > 0
-        ? jobs.map((j) => ({ id: j.id, code: j.code }))
+        ? jobs.map((j) => ({
+            id: j.id,
+            code: j.code,
+            file: {
+              entry: j.filePath,
+            },
+          }))
         : undefined,
-    models: models.length > 0 ? models : undefined,
+    models:
+      models.length > 0
+        ? models.map((m) => ({
+            ...m,
+            file: {
+              entry: m.filePath,
+            },
+          }))
+        : undefined,
     services: services || undefined,
     assets: assets || undefined,
     createdAt: new Date().toISOString(),
