@@ -119,7 +119,7 @@ async function pullDomain(
   return apiResponse.data;
 }
 
-async function pullCommand(domain: string) {
+async function pullCommand(domain?: string) {
   // 1. Check login
   const auth = loadAuth();
   if (!auth) {
@@ -137,93 +137,114 @@ async function pullCommand(domain: string) {
     process.exit(1);
   }
 
-  // 3. Validate domain
-  if (
-    domain !== "routes" &&
-    domain !== "actions" &&
-    domain !== "jobs" &&
-    domain !== "models"
-  ) {
-    console.error("✖ Domain must be one of: routes, actions, jobs, models");
-    process.exit(1);
+  // 3. Determine domains to pull
+  const allDomains = ["routes", "actions", "jobs", "models"];
+  const domainsToPull: string[] = domain ? [domain] : allDomains;
+
+  // 4. Validate domain(s)
+  for (const dom of domainsToPull) {
+    if (!allDomains.includes(dom)) {
+      console.error("✖ Domain must be one of: routes, actions, jobs, models");
+      process.exit(1);
+    }
   }
 
-  // 4. Pull from backend
-  console.log(`📥 Pulling ${domain} domain...`);
-  try {
-    const result = await pullDomain(
-      auth.apiUrl,
-      auth.accessToken,
-      domain,
-      snapshotFile.serverId,
-      "dev" // Default to dev for now
-    );
+  // 5. Pull each domain
+  const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+  const snapshotDir = path.dirname(snapshotPath);
 
-    // 5. Update snapshot file (merge strategy: overwrite only specified domain)
-    const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
-    const snapshotDir = path.dirname(snapshotPath);
+  if (!fs.existsSync(snapshotDir)) {
+    fs.mkdirSync(snapshotDir, { recursive: true });
+  }
 
-    if (!fs.existsSync(snapshotDir)) {
-      fs.mkdirSync(snapshotDir, { recursive: true });
-    }
+  // Load existing snapshot
+  let existingSnapshot = snapshotFile || {
+    snapshotFormatVersion: 1,
+    project: snapshotFile?.project || { name: "" },
+    routes: [],
+    actions: [],
+    jobs: [],
+    models: [],
+  };
 
-    // Load existing snapshot
-    const existingSnapshot = snapshotFile || {
-      snapshotFormatVersion: 1,
-      project: snapshotFile?.project || { name: "" },
-      routes: [],
-      actions: [],
-      jobs: [],
-      models: [],
-    };
+  const config = loadConfig(projectRoot);
+  const autoFormat = config?.autoFormat !== false; // Default to true
 
-    // Update only the specified domain
-    const updatedSnapshot = {
-      ...existingSnapshot,
-      snapshotFormatVersion: existingSnapshot.snapshotFormatVersion || 1,
-      [domain]: result.snapshot,
-      hashes: {
-        ...existingSnapshot.hashes,
-        [domain]: result.currentHash,
-        algorithm: result.algorithmHash,
-      },
-    };
+  let hasErrors = false;
 
-    // 6. Write workspace files
-    writeSnapshotToWorkspace(updatedSnapshot, projectRoot, domain);
-    console.log(`✔ Workspace files updated for ${domain} domain`);
+  for (const dom of domainsToPull) {
+    try {
+      console.log(`📥 Pulling ${dom} domain...`);
 
-    // 7. Apply autoFormat if enabled
-    const config = loadConfig(projectRoot);
-    const autoFormat = config?.autoFormat !== false; // Default to true
-    if (autoFormat) {
-      // Format workspace files for the changed domain
-      canonicalizeWorkspace(domain, projectRoot);
-
-      // Format snapshot for the changed domain
-      const formattedSnapshot = canonicalizeSnapshot(updatedSnapshot, domain);
-      fs.writeFileSync(
-        snapshotPath,
-        JSON.stringify(formattedSnapshot, null, 2) + "\n",
-        "utf-8"
+      const result = await pullDomain(
+        auth.apiUrl,
+        auth.accessToken,
+        dom,
+        snapshotFile.serverId,
+        "dev" // Default to dev for now
       );
-    }
 
-    const relativePath = path
-      .relative(projectRoot, snapshotPath)
-      .replace(/\\/g, "/");
-    console.log(`✔ Pulled ${domain} domain`);
-    console.log(`✔ Snapshot updated: ${relativePath}`);
-  } catch (error: any) {
-    console.error("✖ Pull failed");
-    if (error.message) {
-      console.error(`  ${error.message}`);
+      // Update snapshot for this domain
+      existingSnapshot = {
+        ...existingSnapshot,
+        snapshotFormatVersion: existingSnapshot.snapshotFormatVersion || 1,
+        [dom]: result.snapshot,
+        hashes: {
+          ...existingSnapshot.hashes,
+          [dom]: result.currentHash,
+          algorithm: result.algorithmHash,
+        },
+      };
+
+      // Write workspace files for this domain
+      writeSnapshotToWorkspace(existingSnapshot, projectRoot, dom);
+      console.log(`✔ Workspace files updated for ${dom} domain`);
+
+      // Apply autoFormat if enabled (for this domain)
+      if (autoFormat) {
+        canonicalizeWorkspace(dom, projectRoot);
+      }
+
+      console.log(`✔ Pulled ${dom} domain`);
+    } catch (error: any) {
+      console.error(`✖ Failed to pull ${dom} domain`);
+      if (error.message) {
+        console.error(`  ${error.message}`);
+      }
+      hasErrors = true;
     }
+  }
+
+  // Write snapshot file once after all domains are processed
+  if (autoFormat) {
+    const formattedSnapshot = canonicalizeSnapshot(existingSnapshot);
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify(formattedSnapshot, null, 2) + "\n",
+      "utf-8"
+    );
+  } else {
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify(existingSnapshot, null, 2) + "\n",
+      "utf-8"
+    );
+  }
+
+  const relativePath = path
+    .relative(projectRoot, snapshotPath)
+    .replace(/\\/g, "/");
+  console.log(`✔ Snapshot updated: ${relativePath}`);
+
+  if (hasErrors) {
     process.exit(1);
   }
 }
 
 export const pullCommandDefinition = new Command("pull")
   .description("Pull domain snapshot from BE Studio")
-  .argument("<domain>", "Domain to pull: routes, actions, jobs, or models")
+  .argument(
+    "[domain]",
+    "Domain to pull: routes, actions, jobs, or models (optional, pulls all if omitted)"
+  )
   .action(pullCommand);
