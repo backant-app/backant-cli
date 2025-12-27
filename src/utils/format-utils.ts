@@ -74,30 +74,56 @@ export function isCanonical(
 /**
  * Canonicalize routes
  * Sorts routes by method, then path, then id
+ * Formats each route's fields alphabetically
  */
 export function canonicalizeRoutes(routes: any[]): any[] {
-  return [...routes].sort((a, b) => {
-    const methodCompare = a.method.localeCompare(b.method);
-    if (methodCompare !== 0) return methodCompare;
+  return [...routes]
+    .sort((a, b) => {
+      const methodCompare = a.method.localeCompare(b.method);
+      if (methodCompare !== 0) return methodCompare;
 
-    const pathCompare = a.path.localeCompare(b.path);
-    if (pathCompare !== 0) return pathCompare;
+      const pathCompare = a.path.localeCompare(b.path);
+      if (pathCompare !== 0) return pathCompare;
 
-    return a.id.localeCompare(b.id);
-  });
+      return a.id.localeCompare(b.id);
+    })
+    .map((route) => {
+      // Format route object fields alphabetically
+      const formatted: any = {};
+      const keys = Object.keys(route).sort();
+      for (const key of keys) {
+        if (route[key] !== undefined && route[key] !== null) {
+          formatted[key] = route[key];
+        }
+      }
+      return formatted;
+    });
 }
 
 /**
  * Canonicalize jobs
- * Sorts jobs by id
+ * Sorts jobs by id, and formats each job's fields alphabetically
  */
 export function canonicalizeJobs(jobs: any[]): any[] {
-  return [...jobs].sort((a, b) => a.id.localeCompare(b.id));
+  return [...jobs]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((job) => {
+      // Format job object fields alphabetically
+      const formatted: any = {};
+      const keys = Object.keys(job).sort();
+      for (const key of keys) {
+        if (job[key] !== undefined && job[key] !== null) {
+          formatted[key] = job[key];
+        }
+      }
+      return formatted;
+    });
 }
 
 /**
  * Canonicalize models
  * Sorts models and nested arrays
+ * Formats each model's fields alphabetically
  */
 export function canonicalizeModels(models: any[]): any[] {
   return [...models]
@@ -120,21 +146,45 @@ export function canonicalizeModels(models: any[]): any[] {
         return keyA.localeCompare(keyB);
       });
 
-      return {
-        ...model,
+      // Format model object fields alphabetically
+      const formatted: any = {
         fields: sortedFields,
         indexes: sortedIndexes,
         uniqueConstraints: sortedUniqueConstraints,
       };
+      
+      // Add other fields in alphabetical order
+      const otherKeys = Object.keys(model)
+        .filter((k) => !["fields", "indexes", "uniqueConstraints"].includes(k))
+        .sort();
+      for (const key of otherKeys) {
+        if (model[key] !== undefined && model[key] !== null) {
+          formatted[key] = model[key];
+        }
+      }
+      
+      return formatted;
     });
 }
 
 /**
  * Canonicalize actions
- * Sorts actions by id
+ * Sorts actions by id, and formats each action's fields alphabetically
  */
 export function canonicalizeActions(actions: any[]): any[] {
-  return [...actions].sort((a, b) => a.id.localeCompare(b.id));
+  return [...actions]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((action) => {
+      // Format action object fields alphabetically
+      const formatted: any = {};
+      const keys = Object.keys(action).sort();
+      for (const key of keys) {
+        if (action[key] !== undefined && action[key] !== null) {
+          formatted[key] = action[key];
+        }
+      }
+      return formatted;
+    });
 }
 
 /**
