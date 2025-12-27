@@ -242,7 +242,9 @@ function scanActions(projectRoot: string): StudioSnapshot["actions"] {
     }
   }
 
-  return actionsMap.size > 0 ? Array.from(actionsMap.values()) : undefined;
+  return actionsMap.size > 0
+    ? Array.from(actionsMap.values()).sort((a, b) => a.id.localeCompare(b.id))
+    : undefined;
 }
 
 function generateSnapshot(projectRoot: string): StudioSnapshot & {

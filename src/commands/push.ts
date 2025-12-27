@@ -390,7 +390,9 @@ function generatePushSnapshot(
   const models = scanModels(projectRoot);
 
   const actions =
-    actionsMap.size > 0 ? Array.from(actionsMap.values()) : undefined;
+    actionsMap.size > 0
+      ? Array.from(actionsMap.values()).sort((a, b) => a.id.localeCompare(b.id))
+      : undefined;
 
   return {
     project: {
@@ -702,7 +704,9 @@ async function pushCommand(options: { force?: boolean }) {
       snapshotFormatVersion: 1,
       project: snapshot.project,
       routes: routesInWorkspaceFormat,
-      actions: snapshot.actions || [],
+      actions: snapshot.actions
+        ? [...snapshot.actions].sort((a, b) => a.id.localeCompare(b.id))
+        : [],
       jobs: snapshot.jobs || [],
       models: snapshot.models || [],
       services: snapshot.services,
