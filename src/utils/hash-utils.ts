@@ -32,10 +32,11 @@ export function normalizeConfigCode(code?: string): string {
 export function calculateAlgorithmHash(): string {
   const algorithmSpec =
     "domains:" +
-    "routes=id,method,path,action.source,action.configCode|" +
+    "routes=id,method,path,actionId|" +
+    "actions=id,code,configCode|" +
     "jobs=id,code|" +
     "models=modelName,schema|" +
-    "sort:routes(method,path,id),jobs(id),models(modelName)|" +
+    "sort:routes(method,path,id),actions(id),jobs(id),models(modelName)|" +
     "tuple:key:value|sha256";
 
   return sha256(algorithmSpec);
@@ -52,25 +53,38 @@ export function calculateEmptyDomainHash(): string {
 /**
  * Project route entity for hashing
  * Only includes fields that affect runtime behavior
+ * Routes now reference actions by actionId, not inline source
  */
 function projectRoute(route: {
   id: string;
   method: string;
   path: string;
-  action: {
-    source: string;
-    configCode?: string;
-  };
+  actionId?: string;
 }): Array<[string, string]> {
-  const normalizedSource = normalizeLineEndings(route.action.source);
-  const normalizedConfigCode = normalizeConfigCode(route.action.configCode);
-
   return [
     ["id", route.id],
     ["method", route.method],
     ["path", route.path],
-    ["action.source", normalizedSource],
-    ["action.configCode", normalizedConfigCode],
+    ["actionId", route.actionId || ""],
+  ];
+}
+
+/**
+ * Project action entity for hashing
+ * Actions are now a separate domain
+ */
+function projectAction(action: {
+  id: string;
+  code: string;
+  configCode?: string;
+}): Array<[string, string]> {
+  const normalizedCode = normalizeLineEndings(action.code);
+  const normalizedConfigCode = normalizeConfigCode(action.configCode);
+
+  return [
+    ["id", action.id],
+    ["code", normalizedCode],
+    ["configCode", normalizedConfigCode],
   ];
 }
 
@@ -163,7 +177,7 @@ function sortRoutes(
     id: string;
     method: string;
     path: string;
-    action: { source: string; configCode?: string };
+    actionId?: string;
   }>
 ): typeof routes {
   return [...routes].sort((a, b) => {
@@ -178,6 +192,19 @@ function sortRoutes(
     // Finally by id
     return a.id.localeCompare(b.id);
   });
+}
+
+/**
+ * Sort actions by id
+ */
+function sortActions(
+  actions: Array<{
+    id: string;
+    code: string;
+    configCode?: string;
+  }>
+): typeof actions {
+  return [...actions].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /**
@@ -196,11 +223,11 @@ function sortModels(models: ModelDefinition[]): ModelDefinition[] {
 
 /**
  * Calculate domain hash
- * @param domain - Domain name: "routes", "jobs", or "models"
+ * @param domain - Domain name: "routes", "actions", "jobs", or "models"
  * @param entities - Array of entities for the domain
  */
 export function calculateDomainHash(
-  domain: "routes" | "jobs" | "models",
+  domain: "routes" | "actions" | "jobs" | "models",
   entities: any[]
 ): string {
   // Empty domain handling
@@ -215,6 +242,10 @@ export function calculateDomainHash(
     case "routes":
       sortedEntities = sortRoutes(entities);
       projectFn = projectRoute;
+      break;
+    case "actions":
+      sortedEntities = sortActions(entities);
+      projectFn = projectAction;
       break;
     case "jobs":
       sortedEntities = sortJobs(entities);

@@ -123,10 +123,12 @@ interface PushSnapshot {
     id: string;
     method: string;
     path: string;
-    action: {
-      source: string;
-      configCode?: string; // Optional config.ts content
-    };
+    actionId?: string; // Reference to action ID
+  }>;
+  actions?: Array<{
+    id: string;
+    code: string;
+    configCode?: string;
   }>;
   jobs?: Array<{
     id: string;
@@ -147,6 +149,14 @@ interface BackendApiResponse {
   error?: string;
   results?: {
     routes?: {
+      success?: boolean;
+      hash?: string;
+      conflict?: boolean;
+      currentHash?: string;
+      reason?: string;
+      suggestion?: string;
+    };
+    actions?: {
       success?: boolean;
       hash?: string;
       conflict?: boolean;
@@ -287,6 +297,10 @@ function generatePushSnapshot(
 ): PushSnapshot {
   const routesDir = path.join(projectRoot, "routes");
   const routes: PushSnapshot["routes"] = [];
+  const actionsMap = new Map<
+    string,
+    { id: string; code: string; configCode?: string }
+  >();
 
   // Scan routes
   if (fs.existsSync(routesDir)) {
@@ -342,14 +356,24 @@ function generatePushSnapshot(
       // Generate route ID from method + path (stable identifier)
       const routeId = `${routeJson.method}:${routeJson.path}`;
 
+      // Generate action ID from route ID (for now, can be improved later)
+      const actionId = `action-${routeId}`;
+
+      // Add action to map (deduplicate by actionId)
+      if (!actionsMap.has(actionId)) {
+        actionsMap.set(actionId, {
+          id: actionId,
+          code: actionSource,
+          ...(configCode && { configCode }),
+        });
+      }
+
+      // Add route with actionId reference
       routes.push({
         id: routeId,
         method: routeJson.method,
         path: routeJson.path,
-        action: {
-          source: actionSource,
-          ...(configCode && { configCode }), // Include configCode if it exists
-        },
+        actionId,
       });
     });
   }
@@ -360,11 +384,15 @@ function generatePushSnapshot(
   const assets = scanAssets(projectRoot);
   const models = scanModels(projectRoot);
 
+  const actions =
+    actionsMap.size > 0 ? Array.from(actionsMap.values()) : undefined;
+
   return {
     project: {
       name: config.name,
     },
     routes,
+    actions,
     jobs:
       jobs.length > 0
         ? jobs.map((j) => ({ id: j.id, code: j.code }))
@@ -397,6 +425,7 @@ async function pushSnapshot(
   algorithmHash: string,
   lastKnownHashes: {
     routes?: string;
+    actions?: string;
     jobs?: string;
     models?: string;
   }
@@ -418,6 +447,16 @@ async function pushSnapshot(
     pushRequest.domains.routes = {
       snapshot: snapshot.routes,
       ...(lastKnownHashes.routes && { lastKnownHash: lastKnownHashes.routes }),
+    };
+  }
+
+  // Add actions domain
+  if (snapshot.actions && snapshot.actions.length > 0) {
+    pushRequest.domains.actions = {
+      snapshot: snapshot.actions,
+      ...(lastKnownHashes.actions && {
+        lastKnownHash: lastKnownHashes.actions,
+      }),
     };
   }
 
@@ -519,6 +558,9 @@ async function pushCommand(options: { force?: boolean }) {
 
   // Calculate domain hashes for current snapshot
   const routesHash = calculateDomainHash("routes", snapshot.routes);
+  const actionsHash = snapshot.actions
+    ? calculateDomainHash("actions", snapshot.actions)
+    : undefined;
   const jobsHash = snapshot.jobs
     ? calculateDomainHash("jobs", snapshot.jobs)
     : undefined;
@@ -530,6 +572,7 @@ async function pushCommand(options: { force?: boolean }) {
   const snapshotFile = loadSnapshotFile(projectRoot);
   const lastKnownHashes: {
     routes?: string;
+    actions?: string;
     jobs?: string;
     models?: string;
   } = {};
@@ -537,6 +580,9 @@ async function pushCommand(options: { force?: boolean }) {
   if (snapshotFile?.hashes) {
     if (snapshotFile.hashes.routes) {
       lastKnownHashes.routes = snapshotFile.hashes.routes;
+    }
+    if (snapshotFile.hashes.actions) {
+      lastKnownHashes.actions = snapshotFile.hashes.actions;
     }
     if (snapshotFile.hashes.jobs) {
       lastKnownHashes.jobs = snapshotFile.hashes.jobs;
@@ -577,6 +623,20 @@ async function pushCommand(options: { force?: boolean }) {
       } else if (results.routes.success) {
         hasSuccess = true;
         console.log("✔ Routes: Pushed successfully");
+      }
+    }
+
+    if (results.actions) {
+      if (results.actions.conflict) {
+        hasConflicts = true;
+        console.error("✖ Actions: Conflict detected");
+        console.error(`  Current hash: ${results.actions.currentHash}`);
+        if (results.actions.suggestion) {
+          console.error(`  ${results.actions.suggestion}`);
+        }
+      } else if (results.actions.success) {
+        hasSuccess = true;
+        console.log("✔ Actions: Pushed successfully");
       }
     }
 
@@ -651,8 +711,10 @@ async function pushCommand(options: { force?: boolean }) {
       assets: snapshot.assets,
       hashes: {
         routes: results?.routes?.hash || routesHash,
+        ...(results?.actions?.hash && { actions: results.actions.hash }),
         ...(results?.jobs?.hash && { jobs: results.jobs.hash }),
         ...(results?.models?.hash && { models: results.models.hash }),
+        ...(actionsHash && !results?.actions?.hash && { actions: actionsHash }),
         ...(jobsHash && !results?.jobs?.hash && { jobs: jobsHash }),
         ...(modelsHash && !results?.models?.hash && { models: modelsHash }),
         algorithm: algorithmHash,

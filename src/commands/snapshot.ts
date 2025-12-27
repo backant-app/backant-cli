@@ -36,6 +36,11 @@ interface StudioSnapshot {
       export: "default";
     };
   }>;
+  actions?: Array<{
+    id: string;
+    code: string;
+    configCode?: string;
+  }>;
   jobs?: Array<{
     id: string;
     code: string;
@@ -45,6 +50,7 @@ interface StudioSnapshot {
   models?: ModelDefinition[];
   hashes?: {
     routes?: string;
+    actions?: string;
     jobs?: string;
     models?: string;
     algorithm?: string;
@@ -155,6 +161,68 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
   return routes;
 }
 
+function scanActions(projectRoot: string): StudioSnapshot["actions"] {
+  const routesDir = path.join(projectRoot, "routes");
+  const actionsMap = new Map<
+    string,
+    { id: string; code: string; configCode?: string }
+  >();
+
+  if (!fs.existsSync(routesDir)) {
+    return undefined;
+  }
+
+  const routeJsonPaths = collectRouteJsonFiles(routesDir);
+
+  for (const routeJsonPath of routeJsonPaths) {
+    const routeJson = readRouteJson(routeJsonPath);
+
+    if (
+      !routeJson ||
+      !routeJson.method ||
+      !routeJson.path ||
+      !routeJson.action
+    ) {
+      continue;
+    }
+
+    // Resolve action path relative to route.json location
+    const actionFullPath = path.resolve(
+      path.dirname(routeJsonPath),
+      routeJson.action
+    );
+
+    if (!fs.existsSync(actionFullPath)) {
+      continue;
+    }
+
+    // Generate route ID and action ID
+    const routeId = `${routeJson.method}:${routeJson.path}`;
+    const actionId = `action-${routeId}`;
+
+    // Read action source
+    const actionSource = fs.readFileSync(actionFullPath, "utf-8");
+
+    // Try to read config.ts if it exists
+    const actionDir = path.dirname(actionFullPath);
+    const configPath = path.join(actionDir, "config.ts");
+    const configCode = fs.existsSync(configPath)
+      ? fs.readFileSync(configPath, "utf-8")
+      : undefined;
+
+    // Add action to map (deduplicate by actionId)
+    if (!actionsMap.has(actionId)) {
+      actionsMap.set(actionId, {
+        id: actionId,
+        code: actionSource,
+        ...(configCode && { configCode }),
+      });
+    }
+  }
+
+  return actionsMap.size > 0 ? Array.from(actionsMap.values()) : undefined;
+}
+
 function generateSnapshot(projectRoot: string): StudioSnapshot & {
   serverId?: string;
   version?: number;
@@ -184,49 +252,45 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
   }
 
   const routes = scanRoutes(projectRoot);
+  const actions = scanActions(projectRoot);
   const jobs = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
   const models = scanModels(projectRoot);
 
-  // Convert routes to hash format (with action source)
-  // Need to read action files to get source code for hash calculation
+  // Convert routes to hash format (with actionId instead of action.file)
+  // For hash calculation, we need routes with actionId references
   const routesForHash = routes.map((route) => {
-    // Read action source from file
-    const actionFullPath = path.resolve(projectRoot, route.action.file);
-    const actionSource = fs.existsSync(actionFullPath)
-      ? fs.readFileSync(actionFullPath, "utf-8")
-      : "";
-
-    // Try to read config.ts if it exists
-    const actionDir = path.dirname(actionFullPath);
-    const configPath = path.join(actionDir, "config.ts");
-    const configCode = fs.existsSync(configPath)
-      ? fs.readFileSync(configPath, "utf-8")
-      : undefined;
-
+    // Generate actionId from route ID
+    const actionId = `action-${route.id}`;
     return {
       id: route.id,
       method: route.method,
       path: route.path,
-      action: {
-        source: actionSource,
-        ...(configCode && { configCode }),
-      },
+      actionId,
     };
   });
 
-  // Convert jobs to hash format
+  // Calculate hashes
+  // Routes hash includes only route metadata (method, path, actionId)
+  const routesHash = calculateDomainHash("routes", routesForHash);
+
+  // Actions hash includes action code
+  const actionsHash = actions
+    ? calculateDomainHash("actions", actions)
+    : undefined;
+
+  // Jobs hash
   const jobsForHash =
     jobs.length > 0 ? jobs.map((j) => ({ id: j.id, code: j.code })) : undefined;
-
-  // Calculate hashes
-  const routesHash = calculateDomainHash("routes", routesForHash);
   const jobsHash = jobsForHash
     ? calculateDomainHash("jobs", jobsForHash)
     : undefined;
+
+  // Models hash
   const modelsHash =
     models.length > 0 ? calculateDomainHash("models", models) : undefined;
+
   const algorithmHash = calculateAlgorithmHash();
 
   const snapshot: StudioSnapshot & {
@@ -240,6 +304,7 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
       name: config.name,
     },
     routes,
+    actions,
     jobs:
       jobs.length > 0
         ? jobs.map((j) => ({ id: j.id, code: j.code }))
@@ -249,6 +314,7 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
     models: models.length > 0 ? models : undefined,
     hashes: {
       routes: routesHash,
+      ...(actionsHash && { actions: actionsHash }),
       ...(jobsHash && { jobs: jobsHash }),
       ...(modelsHash && { models: modelsHash }),
       algorithm: algorithmHash,
