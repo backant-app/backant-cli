@@ -12,6 +12,10 @@ import {
   calculateDomainHash,
   calculateAlgorithmHash,
 } from "../utils/hash-utils.js";
+import {
+  canonicalizeWorkspace,
+  canonicalizeSnapshot,
+} from "../utils/format-utils.js";
 
 // Helper function to scan routes in workspace format (action.file)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
@@ -99,6 +103,7 @@ interface Config {
   name: string;
   version: string;
   schemaVersion: number;
+  autoFormat?: boolean;
 }
 
 interface RouteJson {
@@ -790,6 +795,28 @@ async function pushCommand(options: { force?: boolean }) {
     if (!hasSuccess) {
       console.error("✖ No domains were pushed");
       process.exit(1);
+    }
+
+    // Apply autoFormat if enabled
+    const autoFormat = config.autoFormat !== false; // Default to true
+    if (autoFormat) {
+      // Format workspace files for all domains
+      for (const domainToFormat of ["routes", "actions", "jobs", "models"]) {
+        canonicalizeWorkspace(domainToFormat, projectRoot);
+      }
+
+      // Format snapshot
+      const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+      if (fs.existsSync(snapshotPath)) {
+        const snapshotContent = fs.readFileSync(snapshotPath, "utf-8");
+        const snapshot = JSON.parse(snapshotContent);
+        const formattedSnapshot = canonicalizeSnapshot(snapshot);
+        fs.writeFileSync(
+          snapshotPath,
+          JSON.stringify(formattedSnapshot, null, 2) + "\n",
+          "utf-8"
+        );
+      }
     }
 
     console.log("\n✔ Push completed successfully");

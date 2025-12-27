@@ -14,6 +14,7 @@ interface Config {
   name: string;
   version: string;
   schemaVersion: number;
+  autoFormat?: boolean;
 }
 
 interface RouteJson {
@@ -31,6 +32,9 @@ interface StudioSnapshot {
     id: string;
     method: string;
     path: string;
+    file: {
+      entry: string;
+    };
     action: {
       file: string;
       export: "default";
@@ -40,10 +44,16 @@ interface StudioSnapshot {
     id: string;
     code: string;
     configCode?: string;
+    file: {
+      entry: string;
+    };
   }>;
   jobs?: Array<{
     id: string;
     code: string;
+    file: {
+      entry: string;
+    };
   }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
@@ -147,10 +157,16 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
+    // Calculate route.json relative path
+    const routeJsonRelativePath = getRelativePath(routeJsonPath, projectRoot);
+
     routes.push({
       id: routeId,
       method: routeJson.method,
       path: routeJson.path,
+      file: {
+        entry: routeJsonRelativePath,
+      },
       action: {
         file: actionRelativePath,
         export: "default",
@@ -165,7 +181,7 @@ function scanActions(projectRoot: string): StudioSnapshot["actions"] {
   const routesDir = path.join(projectRoot, "routes");
   const actionsMap = new Map<
     string,
-    { id: string; code: string; configCode?: string }
+    { id: string; code: string; configCode?: string; file: { entry: string } }
   >();
 
   if (!fs.existsSync(routesDir)) {
@@ -210,11 +226,17 @@ function scanActions(projectRoot: string): StudioSnapshot["actions"] {
       ? fs.readFileSync(configPath, "utf-8")
       : undefined;
 
+    // Calculate action.ts relative path
+    const actionRelativePath = getRelativePath(actionFullPath, projectRoot);
+
     // Add action to map (deduplicate by actionId)
     if (!actionsMap.has(actionId)) {
       actionsMap.set(actionId, {
         id: actionId,
         code: actionSource,
+        file: {
+          entry: actionRelativePath,
+        },
         ...(configCode && { configCode }),
       });
     }
@@ -253,10 +275,27 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
 
   const routes = scanRoutes(projectRoot);
   const actions = scanActions(projectRoot);
-  const jobs = scanJobs(projectRoot);
+  const jobsRaw = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
-  const models = scanModels(projectRoot);
+  const modelsRaw = scanModels(projectRoot);
+
+  // Add file.entry to jobs
+  const jobs = jobsRaw.map((job) => ({
+    id: job.id,
+    code: job.code,
+    file: {
+      entry: job.filePath,
+    },
+  }));
+
+  // Add file.entry to models
+  const models = modelsRaw.map((model) => ({
+    ...model,
+    file: {
+      entry: model.filePath,
+    },
+  }));
 
   // Convert routes to hash format (with actionId instead of action.file)
   // For hash calculation, we need routes with actionId references
@@ -268,6 +307,7 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
       method: route.method,
       path: route.path,
       actionId,
+      file: route.file,
     };
   });
 
@@ -280,12 +320,9 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
     ? calculateDomainHash("actions", actions)
     : undefined;
 
-  // Jobs hash
-  const jobsForHash =
-    jobs.length > 0 ? jobs.map((j) => ({ id: j.id, code: j.code })) : undefined;
-  const jobsHash = jobsForHash
-    ? calculateDomainHash("jobs", jobsForHash)
-    : undefined;
+  // Jobs hash (include file.entry)
+  const jobsHash =
+    jobs.length > 0 ? calculateDomainHash("jobs", jobs) : undefined;
 
   // Models hash
   const modelsHash =
@@ -305,10 +342,7 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
     },
     routes,
     actions,
-    jobs:
-      jobs.length > 0
-        ? jobs.map((j) => ({ id: j.id, code: j.code }))
-        : undefined,
+    jobs: jobs.length > 0 ? jobs : undefined,
     services: services || undefined,
     assets: assets || undefined,
     models: models.length > 0 ? models : undefined,

@@ -2,6 +2,11 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { writeSnapshotToWorkspace } from "../utils/snapshot-writer.js";
+import {
+  canonicalizeWorkspace,
+  canonicalizeSnapshot,
+} from "../utils/format-utils.js";
 
 interface AuthData {
   apiUrl: string;
@@ -50,6 +55,20 @@ function loadSnapshotFile(projectRoot: string): any | null {
 
   try {
     const content = fs.readFileSync(snapshotPath, "utf-8");
+    return JSON.parse(content);
+  } catch {
+    return null;
+  }
+}
+
+function loadConfig(projectRoot: string): { autoFormat?: boolean } | null {
+  const configPath = path.join(projectRoot, "bestudio.config.json");
+  if (!fs.existsSync(configPath)) {
+    return null;
+  }
+
+  try {
+    const content = fs.readFileSync(configPath, "utf-8");
     return JSON.parse(content);
   } catch {
     return null;
@@ -119,7 +138,12 @@ async function pullCommand(domain: string) {
   }
 
   // 3. Validate domain
-  if (domain !== "routes" && domain !== "actions" && domain !== "jobs" && domain !== "models") {
+  if (
+    domain !== "routes" &&
+    domain !== "actions" &&
+    domain !== "jobs" &&
+    domain !== "models"
+  ) {
     console.error("✖ Domain must be one of: routes, actions, jobs, models");
     process.exit(1);
   }
@@ -165,18 +189,31 @@ async function pullCommand(domain: string) {
       },
     };
 
-    fs.writeFileSync(
-      snapshotPath,
-      JSON.stringify(updatedSnapshot, null, 2),
-      "utf-8"
-    );
+    // 6. Write workspace files
+    writeSnapshotToWorkspace(updatedSnapshot, projectRoot, domain);
+    console.log(`✔ Workspace files updated for ${domain} domain`);
+
+    // 7. Apply autoFormat if enabled
+    const config = loadConfig(projectRoot);
+    const autoFormat = config?.autoFormat !== false; // Default to true
+    if (autoFormat) {
+      // Format workspace files for the changed domain
+      canonicalizeWorkspace(domain, projectRoot);
+
+      // Format snapshot for the changed domain
+      const formattedSnapshot = canonicalizeSnapshot(updatedSnapshot, domain);
+      fs.writeFileSync(
+        snapshotPath,
+        JSON.stringify(formattedSnapshot, null, 2) + "\n",
+        "utf-8"
+      );
+    }
 
     const relativePath = path
       .relative(projectRoot, snapshotPath)
       .replace(/\\/g, "/");
     console.log(`✔ Pulled ${domain} domain`);
     console.log(`✔ Snapshot updated: ${relativePath}`);
-    console.log(`ℹ Workspace may not be canonical. Run 'bestudio format' to normalize.`);
   } catch (error: any) {
     console.error("✖ Pull failed");
     if (error.message) {
@@ -190,4 +227,3 @@ export const pullCommandDefinition = new Command("pull")
   .description("Pull domain snapshot from BE Studio")
   .argument("<domain>", "Domain to pull: routes, actions, jobs, or models")
   .action(pullCommand);
-

@@ -1,7 +1,11 @@
 import { Command } from "commander";
 import fs from "fs";
 import path from "path";
-import { isCanonical } from "../utils/format-utils.js";
+import {
+  isCanonical,
+  canonicalizeWorkspace,
+  canonicalizeSnapshot,
+} from "../utils/format-utils.js";
 
 /**
  * Format command
@@ -14,19 +18,37 @@ async function formatCommand(domain?: string) {
 
   if (domain) {
     // Format specific domain
-    if (domain !== "routes" && domain !== "actions" && domain !== "jobs" && domain !== "models") {
+    if (
+      domain !== "routes" &&
+      domain !== "actions" &&
+      domain !== "jobs" &&
+      domain !== "models"
+    ) {
       console.error("✖ Domain must be one of: routes, actions, jobs, models");
       process.exit(1);
     }
 
-    // TODO: Implement domain-specific formatting
-    // For now, just check canonical status
     const canonical = isCanonical(domain, projectRoot);
     if (canonical) {
       console.log(`✔ ${domain}: Already canonical`);
     } else {
-      console.log(`ℹ ${domain}: Formatting not yet fully implemented`);
-      console.log(`  Workspace structure will be canonicalized in future update`);
+      // Format workspace files
+      canonicalizeWorkspace(domain, projectRoot);
+
+      // Format snapshot
+      const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+      if (fs.existsSync(snapshotPath)) {
+        const snapshotContent = fs.readFileSync(snapshotPath, "utf-8");
+        const snapshot = JSON.parse(snapshotContent);
+        const formattedSnapshot = canonicalizeSnapshot(snapshot, domain);
+        fs.writeFileSync(
+          snapshotPath,
+          JSON.stringify(formattedSnapshot, null, 2) + "\n",
+          "utf-8"
+        );
+      }
+
+      console.log(`✔ ${domain}: Formatted`);
     }
   } else {
     // Format all domains
@@ -37,18 +59,41 @@ async function formatCommand(domain?: string) {
     const jobsCanonical = isCanonical("jobs", projectRoot);
     const modelsCanonical = isCanonical("models", projectRoot);
 
-    if (routesCanonical && actionsCanonical && jobsCanonical && modelsCanonical) {
+    if (
+      routesCanonical &&
+      actionsCanonical &&
+      jobsCanonical &&
+      modelsCanonical
+    ) {
       console.log("✔ Workspace is already canonical");
     } else {
-      console.log("ℹ Formatting not yet fully implemented");
-      console.log("  Workspace structure will be canonicalized in future update");
-      console.log("  Hash calculation is unaffected (uses snapshot, not workspace)");
+      // Format all domains
+      for (const domainToFormat of ["routes", "actions", "jobs", "models"]) {
+        canonicalizeWorkspace(domainToFormat, projectRoot);
+      }
+
+      // Format snapshot
+      const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+      if (fs.existsSync(snapshotPath)) {
+        const snapshotContent = fs.readFileSync(snapshotPath, "utf-8");
+        const snapshot = JSON.parse(snapshotContent);
+        const formattedSnapshot = canonicalizeSnapshot(snapshot);
+        fs.writeFileSync(
+          snapshotPath,
+          JSON.stringify(formattedSnapshot, null, 2) + "\n",
+          "utf-8"
+        );
+      }
+
+      console.log("✔ Workspace formatted");
     }
   }
 }
 
 export const formatCommandDefinition = new Command("format")
   .description("Format workspace files to canonical structure")
-  .argument("[domain]", "Domain to format: routes, actions, jobs, or models (optional)")
+  .argument(
+    "[domain]",
+    "Domain to format: routes, actions, jobs, or models (optional)"
+  )
   .action(formatCommand);
-

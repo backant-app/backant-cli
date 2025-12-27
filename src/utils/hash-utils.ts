@@ -60,12 +60,14 @@ function projectRoute(route: {
   method: string;
   path: string;
   actionId?: string;
+  file?: { entry: string };
 }): Array<[string, string]> {
   return [
     ["id", route.id],
     ["method", route.method],
     ["path", route.path],
     ["actionId", route.actionId || ""],
+    ["file.entry", route.file?.entry || ""],
   ];
 }
 
@@ -77,6 +79,7 @@ function projectAction(action: {
   id: string;
   code: string;
   configCode?: string;
+  file?: { entry: string };
 }): Array<[string, string]> {
   const normalizedCode = normalizeLineEndings(action.code);
   const normalizedConfigCode = normalizeConfigCode(action.configCode);
@@ -85,18 +88,24 @@ function projectAction(action: {
     ["id", action.id],
     ["code", normalizedCode],
     ["configCode", normalizedConfigCode],
+    ["file.entry", action.file?.entry || ""],
   ];
 }
 
 /**
  * Project job entity for hashing
  */
-function projectJob(job: { id: string; code: string }): Array<[string, string]> {
+function projectJob(job: {
+  id: string;
+  code: string;
+  file?: { entry: string };
+}): Array<[string, string]> {
   const normalizedCode = normalizeLineEndings(job.code);
 
   return [
     ["id", job.id],
     ["code", normalizedCode],
+    ["file.entry", job.file?.entry || ""],
   ];
 }
 
@@ -158,6 +167,7 @@ function projectModel(model: ModelDefinition): Array<[string, string]> {
   return [
     ["modelName", model.modelName],
     ["schema", schemaString],
+    ["file.entry", (model as any).file?.entry || ""],
   ];
 }
 
@@ -278,4 +288,3 @@ export function calculateDomainHash(
 function sha256(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex");
 }
-
