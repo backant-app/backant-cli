@@ -16,12 +16,6 @@ interface RouteJson {
   method: string;
   path: string;
   action: string;
-  canvas?: {
-    position?: { x: number; y: number };
-  };
-  actionCanvas?: {
-    position?: { x: number; y: number };
-  };
 }
 
 interface StudioSnapshot {
@@ -37,12 +31,6 @@ interface StudioSnapshot {
       file: string;
       export: "default";
     };
-    canvas?: {
-      position: { x: number; y: number };
-    };
-    actionCanvas?: {
-      position: { x: number; y: number };
-    };
   }>;
   jobs?: Array<{
     id: string;
@@ -50,10 +38,7 @@ interface StudioSnapshot {
   }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
-  models?: Array<{
-    modelName: string;
-    schema: ModelDefinition["schema"];
-  }>;
+  models?: ModelDefinition[];
 }
 
 function loadConfig(projectRoot: string): Config | null {
@@ -123,17 +108,6 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
 
   const routeJsonPaths = collectRouteJsonFiles(routesDir);
 
-  // Generate default positions in a grid layout
-  const getDefaultRoutePosition = (index: number): { x: number; y: number } => {
-    return { x: 100, y: 100 + index * 150 };
-  };
-
-  const getDefaultActionPosition = (
-    index: number
-  ): { x: number; y: number } => {
-    return { x: 400, y: 100 + index * 150 };
-  };
-
   for (let index = 0; index < routeJsonPaths.length; index++) {
     const routeJsonPath = routeJsonPaths[index];
     const routeJson = readRouteJson(routeJsonPath);
@@ -157,12 +131,6 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
-    // Auto-generate canvas positions if missing
-    const routePosition =
-      routeJson.canvas?.position || getDefaultRoutePosition(index);
-    const actionPosition =
-      routeJson.actionCanvas?.position || getDefaultActionPosition(index);
-
     routes.push({
       id: routeId,
       method: routeJson.method,
@@ -170,12 +138,6 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
       action: {
         file: actionRelativePath,
         export: "default",
-      },
-      canvas: {
-        position: routePosition,
-      },
-      actionCanvas: {
-        position: actionPosition,
       },
     });
   }
@@ -208,13 +170,7 @@ function generateSnapshot(projectRoot: string): StudioSnapshot {
         : undefined,
     services: services || undefined,
     assets: assets || undefined,
-    models:
-      models.length > 0
-        ? models.map((m) => ({
-            modelName: m.modelName,
-            schema: m.schema,
-          }))
-        : undefined,
+    models: models.length > 0 ? models : undefined,
   };
 }
 

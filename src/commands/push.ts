@@ -6,7 +6,7 @@ import { execSync } from "child_process";
 import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
-import { scanModels } from "../utils/model-scanner.js";
+import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 import { generateLiveModels } from "../utils/live-models-generator.js";
 
 interface Config {
@@ -19,12 +19,6 @@ interface RouteJson {
   method: string;
   path: string;
   action: string;
-  canvas: {
-    position: { x: number; y: number };
-  };
-  actionCanvas: {
-    position: { x: number; y: number };
-  };
 }
 
 interface AuthData {
@@ -47,21 +41,12 @@ interface PushSnapshot {
       source: string;
       configCode?: string; // Optional config.ts content
     };
-    canvas: {
-      position: { x: number; y: number };
-    };
-    actionCanvas: {
-      position: { x: number; y: number };
-    };
   }>;
   jobs?: Array<{
     id: string;
     code: string;
   }>;
-  models?: Array<{
-    modelName: string;
-    schema: any;
-  }>;
+  models?: ModelDefinition[];
   services?: ServicesConfig;
   assets?: AssetsConfig;
   createdAt: string;
@@ -221,15 +206,6 @@ function generatePushSnapshot(
       routeJsonPaths.push(...collectRouteJsonFiles(baseDir));
     }
 
-    // Auto-generate canvas positions if missing (aligned with backend snapshot import defaults)
-    const getDefaultRoutePosition = (
-      index: number
-    ): { x: number; y: number } => ({ x: 100, y: 100 + index * 150 });
-
-    const getDefaultActionPosition = (
-      index: number
-    ): { x: number; y: number } => ({ x: 400, y: 100 + index * 150 });
-
     routeJsonPaths.forEach((routeJsonPath, index) => {
       const routeJson = readRouteJson(routeJsonPath);
 
@@ -254,12 +230,6 @@ function generatePushSnapshot(
       // Generate route ID from method + path (stable identifier)
       const routeId = `${routeJson.method}:${routeJson.path}`;
 
-      // Determine canvas positions (snapshot can override, otherwise auto-generate)
-      const routePosition =
-        routeJson.canvas?.position || getDefaultRoutePosition(index);
-      const actionPosition =
-        routeJson.actionCanvas?.position || getDefaultActionPosition(index);
-
       routes.push({
         id: routeId,
         method: routeJson.method,
@@ -267,12 +237,6 @@ function generatePushSnapshot(
         action: {
           source: actionSource,
           ...(configCode && { configCode }), // Include configCode if it exists
-        },
-        canvas: {
-          position: routePosition,
-        },
-        actionCanvas: {
-          position: actionPosition,
         },
       });
     });
@@ -293,13 +257,7 @@ function generatePushSnapshot(
       jobs.length > 0
         ? jobs.map((j) => ({ id: j.id, code: j.code }))
         : undefined,
-    models:
-      models.length > 0
-        ? models.map((m) => ({
-            modelName: m.modelName,
-            schema: m.schema,
-          }))
-        : undefined,
+    models: models.length > 0 ? models : undefined,
     services: services || undefined,
     assets: assets || undefined,
     createdAt: new Date().toISOString(),

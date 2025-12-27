@@ -2,80 +2,71 @@ import fs from "fs";
 import path from "path";
 
 /**
- * Model Schema Definition (ModelCanonicalFormat without serverId/env)
+ * Model Schema Definition (ModelCanonicalFormat without serverId/env/_id/createdAt/updatedAt)
  * These fields are added during backend import
  */
 export interface ModelDefinition {
-  modelName: string; // Klasör ismi (models/<modelName>/)
-  schema: {
-    modelName: string;
-    fields: Array<{
-      name: string;
-      type:
-        | "string"
-        | "number"
-        | "boolean"
-        | "date"
-        | "object"
-        | "array"
-        | "objectId";
-      rules: Array<{
-        type: string;
-        value?: any;
-        errorMessage: string;
-        errorCode: string;
-        errorStatus: number;
-      }>;
-      uniqueConstraint?: {
-        fields: string[];
-        scopeFields?: string[];
-        message?: string;
-        code?: string;
-        status?: number;
-      };
-      default?: any;
-      transformations?: Array<{
-        type: "trim" | "lowercase" | "uppercase";
-        apply: "beforeValidation" | "afterValidation";
-      }>;
-      items?: any;
-      schema?: any;
-      ref?: string;
-      appliesTo?: "all" | "new";
+  modelName: string;
+  fields: Array<{
+    name: string;
+    type:
+      | "string"
+      | "number"
+      | "boolean"
+      | "date"
+      | "object"
+      | "array"
+      | "objectId";
+    rules: Array<{
+      type: string;
+      value?: any;
+      errorMessage: string;
+      errorCode: string;
+      errorStatus: number;
     }>;
-    indexes?: Array<{
-      fields: string[];
-      unique?: boolean;
-      name?: string;
-    }>;
-    uniqueConstraints?: Array<{
+    uniqueConstraint?: {
       fields: string[];
       scopeFields?: string[];
       message?: string;
       code?: string;
       status?: number;
+    };
+    default?: any;
+    transformations?: Array<{
+      type: "trim" | "lowercase" | "uppercase";
+      apply: "beforeValidation" | "afterValidation";
     }>;
-    options?: {
-      timestamps?: boolean;
-      softDelete?: boolean;
-      strict?: boolean;
-    };
-    hooks?: {
-      beforeCreate?: string;
-      beforeUpdate?: string;
-      beforeDelete?: string;
-    };
-    metadata?: {
-      description?: string;
-      icon?: string;
-      color?: string;
-    };
-    canvas?: {
-      position: { x: number; y: number };
-      collapsed?: boolean;
-      width?: number;
-      height?: number;
-    };
+    items?: any;
+    schema?: any;
+    ref?: string;
+    appliesTo?: "all" | "new";
+  }>;
+  indexes?: Array<{
+    fields: string[];
+    unique?: boolean;
+    name?: string;
+  }>;
+  uniqueConstraints?: Array<{
+    fields: string[];
+    scopeFields?: string[];
+    message?: string;
+    code?: string;
+    status?: number;
+  }>;
+  options?: {
+    timestamps?: boolean;
+    softDelete?: boolean;
+    strict?: boolean;
+  };
+  hooks?: {
+    beforeCreate?: string;
+    beforeUpdate?: string;
+    beforeDelete?: string;
+  };
+  metadata?: {
+    description?: string;
+    icon?: string;
+    color?: string;
   };
   filePath: string; // Relative path (models/<modelName>/model.json)
 }
@@ -120,11 +111,7 @@ export function scanModels(projectRoot: string): ModelDefinition[] {
       }
 
       models.push({
-        modelName: schema.modelName, // Use schema.modelName
-        schema: {
-          ...schema,
-          modelName: schema.modelName, // Keep original modelName from schema
-        },
+        ...schema,
         filePath: relativePath,
       });
     } catch (error: any) {

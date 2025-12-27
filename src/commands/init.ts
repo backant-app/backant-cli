@@ -39,12 +39,6 @@ export const initCommand = new Command("init")
           method: "GET",
           path: "/hello",
           action: "./action.ts",
-          canvas: {
-            position: { x: 100, y: 100 },
-          },
-          actionCanvas: {
-            position: { x: 400, y: 100 },
-          },
         },
         null,
         2

@@ -223,12 +223,12 @@ function generateModelType(schema: ModelSchema): string {
  * Generate complete LiveModels file content
  */
 export function generateLiveModels(
-  models: Array<{ modelName: string; schema: ModelSchema }>,
+  models: ModelSchema[],
   serverId: string,
   baseUrl: string
 ): string {
   const modelTypes = models
-    .map((m) => generateModelType(m.schema))
+    .map((m) => generateModelType(m))
     .join("\n\n");
 
   return `/**

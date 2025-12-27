@@ -24,12 +24,6 @@ interface RouteJson {
   method: string;
   path: string;
   action: string;
-  canvas: {
-    position: { x: number; y: number };
-  };
-  actionCanvas: {
-    position: { x: number; y: number };
-  };
 }
 
 interface ValidationError {
@@ -119,8 +113,6 @@ function validateRouteJson(routeJsonPath: string): RouteJson | null {
       );
       return null;
     }
-
-    // Canvas is optional - will be auto-generated in snapshot if missing
 
     return routeJson;
   } catch (error: any) {
@@ -1227,69 +1219,6 @@ function validateModel(
       addError(
         `models/${modelName}/model.json`,
         "metadata.color must be a string if provided"
-      );
-      return false;
-    }
-  }
-
-  // Validate canvas (optional, but if present must have position)
-  if (schema.canvas !== undefined) {
-    if (typeof schema.canvas !== "object" || schema.canvas === null) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas must be an object if provided"
-      );
-      return false;
-    }
-
-    if (!schema.canvas.position) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas.position is required if canvas is provided"
-      );
-      return false;
-    }
-
-    if (
-      typeof schema.canvas.position.x !== "number" ||
-      typeof schema.canvas.position.y !== "number"
-    ) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas.position.x and canvas.position.y must be numbers"
-      );
-      return false;
-    }
-
-    if (
-      schema.canvas.collapsed !== undefined &&
-      typeof schema.canvas.collapsed !== "boolean"
-    ) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas.collapsed must be a boolean if provided"
-      );
-      return false;
-    }
-
-    if (
-      schema.canvas.width !== undefined &&
-      typeof schema.canvas.width !== "number"
-    ) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas.width must be a number if provided"
-      );
-      return false;
-    }
-
-    if (
-      schema.canvas.height !== undefined &&
-      typeof schema.canvas.height !== "number"
-    ) {
-      addError(
-        `models/${modelName}/model.json`,
-        "canvas.height must be a number if provided"
       );
       return false;
     }
