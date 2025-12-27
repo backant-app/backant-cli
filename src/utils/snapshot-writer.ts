@@ -177,15 +177,22 @@ export function writeModelsFromSnapshot(
 
     // Write model.json (canonicalized)
     const modelPath = path.join(modelDir, "model.json");
-    const modelJson = {
+    const modelJson: any = {
       modelName: model.modelName,
       fields: model.fields,
       indexes: model.indexes || [],
       uniqueConstraints: model.uniqueConstraints || [],
-      options: model.options,
-      hooks: model.hooks,
-      metadata: model.metadata,
     };
+    // Only include optional fields if they exist and are not null
+    if (model.options) {
+      modelJson.options = model.options;
+    }
+    if (model.hooks) {
+      modelJson.hooks = model.hooks;
+    }
+    if (model.metadata) {
+      modelJson.metadata = model.metadata;
+    }
     fs.writeFileSync(
       modelPath,
       canonicalizeJson(modelJson),

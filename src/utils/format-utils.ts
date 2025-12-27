@@ -16,28 +16,36 @@ import path from "path";
  * Keys are sorted alphabetically
  */
 export function canonicalizeJson(obj: any, keyOrder?: string[]): string {
+  // Remove undefined and null values first
+  const cleaned: any = {};
+  for (const key in obj) {
+    if (obj[key] !== undefined && obj[key] !== null) {
+      cleaned[key] = obj[key];
+    }
+  }
+
   if (keyOrder) {
     // Use provided key order
     const ordered: any = {};
     for (const key of keyOrder) {
-      if (key in obj) {
-        ordered[key] = obj[key];
+      if (key in cleaned) {
+        ordered[key] = cleaned[key];
       }
     }
     // Add any remaining keys in alphabetical order
-    const remainingKeys = Object.keys(obj)
+    const remainingKeys = Object.keys(cleaned)
       .filter((k) => !keyOrder.includes(k))
       .sort();
     for (const key of remainingKeys) {
-      ordered[key] = obj[key];
+      ordered[key] = cleaned[key];
     }
     return JSON.stringify(ordered, null, 2) + "\n";
   } else {
     // Sort all keys alphabetically
-    const sorted = Object.keys(obj)
+    const sorted = Object.keys(cleaned)
       .sort()
       .reduce((acc, key) => {
-        acc[key] = obj[key];
+        acc[key] = cleaned[key];
         return acc;
       }, {} as any);
     return JSON.stringify(sorted, null, 2) + "\n";
