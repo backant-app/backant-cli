@@ -692,7 +692,7 @@ async function pushCommand(options: { force?: boolean }) {
     const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
 
     // Update with new data and hashes
-    // For conflicts, use currentHash from backend so next push can use correct lastKnownHash
+    // For conflicts, keep existing hash (don't update) so user must pull first
     const snapshotToSave = {
       snapshotFormatVersion: 1,
       project: snapshot.project,
@@ -704,15 +704,30 @@ async function pushCommand(options: { force?: boolean }) {
       assets: snapshot.assets,
       hashes: {
         routes:
-          results?.routes?.hash || results?.routes?.currentHash || routesHash,
-        // Use currentHash if conflict, hash if success, local hash if neither
+          results?.routes?.hash ||
+          (results?.routes?.conflict
+            ? existingSnapshot.hashes?.routes
+            : undefined) ||
+          routesHash,
+        // Success: use new hash, Conflict: keep existing hash, Neither: use local hash
         actions:
           results?.actions?.hash ||
-          results?.actions?.currentHash ||
+          (results?.actions?.conflict
+            ? existingSnapshot.hashes?.actions
+            : undefined) ||
           actionsHash,
-        jobs: results?.jobs?.hash || results?.jobs?.currentHash || jobsHash,
+        jobs:
+          results?.jobs?.hash ||
+          (results?.jobs?.conflict
+            ? existingSnapshot.hashes?.jobs
+            : undefined) ||
+          jobsHash,
         models:
-          results?.models?.hash || results?.models?.currentHash || modelsHash,
+          results?.models?.hash ||
+          (results?.models?.conflict
+            ? existingSnapshot.hashes?.models
+            : undefined) ||
+          modelsHash,
         algorithm: algorithmHash,
       },
       ...(existingSnapshot.serverId && { serverId: existingSnapshot.serverId }),

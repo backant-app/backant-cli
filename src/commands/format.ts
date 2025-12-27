@@ -14,8 +14,8 @@ async function formatCommand(domain?: string) {
 
   if (domain) {
     // Format specific domain
-    if (domain !== "routes" && domain !== "jobs" && domain !== "models") {
-      console.error("✖ Domain must be one of: routes, jobs, models");
+    if (domain !== "routes" && domain !== "actions" && domain !== "jobs" && domain !== "models") {
+      console.error("✖ Domain must be one of: routes, actions, jobs, models");
       process.exit(1);
     }
 
@@ -33,10 +33,11 @@ async function formatCommand(domain?: string) {
     console.log("📝 Formatting workspace...");
 
     const routesCanonical = isCanonical("routes", projectRoot);
+    const actionsCanonical = isCanonical("actions", projectRoot);
     const jobsCanonical = isCanonical("jobs", projectRoot);
     const modelsCanonical = isCanonical("models", projectRoot);
 
-    if (routesCanonical && jobsCanonical && modelsCanonical) {
+    if (routesCanonical && actionsCanonical && jobsCanonical && modelsCanonical) {
       console.log("✔ Workspace is already canonical");
     } else {
       console.log("ℹ Formatting not yet fully implemented");
@@ -48,6 +49,6 @@ async function formatCommand(domain?: string) {
 
 export const formatCommandDefinition = new Command("format")
   .description("Format workspace files to canonical structure")
-  .argument("[domain]", "Domain to format: routes, jobs, or models (optional)")
+  .argument("[domain]", "Domain to format: routes, actions, jobs, or models (optional)")
   .action(formatCommand);
 

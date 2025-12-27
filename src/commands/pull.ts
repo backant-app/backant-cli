@@ -119,8 +119,8 @@ async function pullCommand(domain: string) {
   }
 
   // 3. Validate domain
-  if (domain !== "routes" && domain !== "jobs" && domain !== "models") {
-    console.error("✖ Domain must be one of: routes, jobs, models");
+  if (domain !== "routes" && domain !== "actions" && domain !== "jobs" && domain !== "models") {
+    console.error("✖ Domain must be one of: routes, actions, jobs, models");
     process.exit(1);
   }
 
@@ -148,6 +148,7 @@ async function pullCommand(domain: string) {
       snapshotFormatVersion: 1,
       project: snapshotFile?.project || { name: "" },
       routes: [],
+      actions: [],
       jobs: [],
       models: [],
     };
@@ -187,6 +188,6 @@ async function pullCommand(domain: string) {
 
 export const pullCommandDefinition = new Command("pull")
   .description("Pull domain snapshot from BE Studio")
-  .argument("<domain>", "Domain to pull: routes, jobs, or models")
+  .argument("<domain>", "Domain to pull: routes, actions, jobs, or models")
   .action(pullCommand);
 
