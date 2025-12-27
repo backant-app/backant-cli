@@ -13,6 +13,88 @@ import {
   calculateAlgorithmHash,
 } from "../utils/hash-utils.js";
 
+// Helper function to scan routes in workspace format (action.file)
+function scanRoutesForSnapshot(projectRoot: string): Array<{
+  id: string;
+  method: string;
+  path: string;
+  action: {
+    file: string;
+    export: "default";
+  };
+}> {
+  const routesDir = path.join(projectRoot, "routes");
+  const routes: Array<{
+    id: string;
+    method: string;
+    path: string;
+    action: {
+      file: string;
+      export: "default";
+    };
+  }> = [];
+
+  if (!fs.existsSync(routesDir)) {
+    return routes;
+  }
+
+  // Recursively collect all route.json files
+  const collectRouteJsonFiles = (dir: string): string[] => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const files: string[] = [];
+
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...collectRouteJsonFiles(fullPath));
+      } else if (entry.isFile() && entry.name === "route.json") {
+        files.push(fullPath);
+      }
+    }
+
+    return files;
+  };
+
+  const routeJsonPaths = collectRouteJsonFiles(routesDir);
+
+  for (const routeJsonPath of routeJsonPaths) {
+    const routeJson = readRouteJson(routeJsonPath);
+
+    if (
+      !routeJson ||
+      !routeJson.method ||
+      !routeJson.path ||
+      !routeJson.action
+    ) {
+      continue;
+    }
+
+    // Resolve action path relative to route.json location
+    const actionFullPath = path.resolve(
+      path.dirname(routeJsonPath),
+      routeJson.action
+    );
+    const actionRelativePath = path
+      .relative(projectRoot, actionFullPath)
+      .replace(/\\/g, "/");
+
+    // Generate route ID
+    const routeId = `${routeJson.method}:${routeJson.path}`;
+
+    routes.push({
+      id: routeId,
+      method: routeJson.method,
+      path: routeJson.path,
+      action: {
+        file: actionRelativePath,
+        export: "default",
+      },
+    });
+  }
+
+  return routes;
+}
+
 interface Config {
   name: string;
   version: string;
@@ -554,11 +636,15 @@ async function pushCommand(options: { force?: boolean }) {
       models: [],
     };
 
+    // Convert routes to workspace format (action.file instead of action.source)
+    // This ensures snapshot file format consistency with snapshot command
+    const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
+
     // Update with new data and hashes
     const snapshotToSave = {
       snapshotFormatVersion: 1,
       project: snapshot.project,
-      routes: snapshot.routes,
+      routes: routesInWorkspaceFormat,
       jobs: snapshot.jobs || [],
       models: snapshot.models || [],
       services: snapshot.services,
@@ -573,6 +659,9 @@ async function pushCommand(options: { force?: boolean }) {
       },
       ...(existingSnapshot.serverId && { serverId: existingSnapshot.serverId }),
       ...(existingSnapshot.version && { version: existingSnapshot.version }),
+      ...(existingSnapshot.createdAt && {
+        createdAt: existingSnapshot.createdAt,
+      }),
       pushedAt: new Date().toISOString(),
     };
 
