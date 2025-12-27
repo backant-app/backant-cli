@@ -144,14 +144,61 @@ export function canonicalizeWorkspace(
   domain: string,
   projectRoot: string
 ): void {
-  // This is a simplified implementation
-  // Full implementation would:
-  // 1. Read workspace files
-  // 2. Apply canonicalization (sorting, key order, etc.)
-  // 3. Write back with LF line endings, 2-space indentation, EOF newline
-  
-  // For now, this is a placeholder that will be called
-  // Actual formatting happens in snapshot canonicalization
+  if (domain === "routes") {
+    // Format route.json files
+    const routesDir = path.join(projectRoot, "routes");
+    if (fs.existsSync(routesDir)) {
+      const collectRouteJsonFiles = (dir: string): string[] => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        const files: string[] = [];
+        for (const entry of entries) {
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            files.push(...collectRouteJsonFiles(fullPath));
+          } else if (entry.isFile() && entry.name === "route.json") {
+            files.push(fullPath);
+          }
+        }
+        return files;
+      };
+
+      const routeJsonFiles = collectRouteJsonFiles(routesDir);
+      for (const routeJsonPath of routeJsonFiles) {
+        try {
+          const content = fs.readFileSync(routeJsonPath, "utf-8");
+          const routeJson = JSON.parse(content);
+          const formatted = canonicalizeJson(routeJson, ["method", "path", "action"]);
+          fs.writeFileSync(routeJsonPath, formatted, "utf-8");
+        } catch (error) {
+          // Skip invalid files
+        }
+      }
+    }
+  } else if (domain === "models") {
+    // Format model.json files
+    const modelsDir = path.join(projectRoot, "models");
+    if (fs.existsSync(modelsDir)) {
+      const modelDirs = fs
+        .readdirSync(modelsDir, { withFileTypes: true })
+        .filter((dirent) => dirent.isDirectory())
+        .map((dirent) => dirent.name);
+
+      for (const modelDir of modelDirs) {
+        const modelPath = path.join(modelsDir, modelDir, "model.json");
+        if (fs.existsSync(modelPath)) {
+          try {
+            const content = fs.readFileSync(modelPath, "utf-8");
+            const modelJson = JSON.parse(content);
+            const formatted = canonicalizeJson(modelJson);
+            fs.writeFileSync(modelPath, formatted, "utf-8");
+          } catch (error) {
+            // Skip invalid files
+          }
+        }
+      }
+    }
+  }
+  // Actions and jobs are .ts files, not JSON, so no formatting needed
 }
 
 /**

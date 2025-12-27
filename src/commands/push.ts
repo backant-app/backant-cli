@@ -17,7 +17,7 @@ import {
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
 
-// Helper function to scan routes in workspace format (action.file)
+// Helper function to scan routes in workspace format (with actionId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
   id: string;
   method: string;
@@ -25,10 +25,7 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
   file: {
     entry: string;
   };
-  action: {
-    file: string;
-    export: "default";
-  };
+  actionId: string;
 }> {
   const routesDir = path.join(projectRoot, "routes");
   const routes: Array<{
@@ -38,10 +35,7 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
     file: {
       entry: string;
     };
-    action: {
-      file: string;
-      export: "default";
-    };
+    actionId: string;
   }> = [];
 
   if (!fs.existsSync(routesDir)) {
@@ -91,6 +85,9 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
+    // Generate actionId from route ID
+    const actionId = `action-${routeId}`;
+
     const routeJsonRelativePath = path
       .relative(projectRoot, routeJsonPath)
       .replace(/\\/g, "/");
@@ -102,10 +99,7 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
       file: {
         entry: routeJsonRelativePath,
       },
-      action: {
-        file: actionRelativePath,
-        export: "default",
-      },
+      actionId,
     });
   }
 
@@ -458,12 +452,15 @@ function generatePushSnapshot(
         : undefined,
     models:
       models.length > 0
-        ? models.map((m) => ({
-            ...m,
-            file: {
-              entry: m.filePath,
-            },
-          }))
+        ? models.map((m) => {
+            const { filePath, ...modelWithoutFilePath } = m;
+            return {
+              ...modelWithoutFilePath,
+              file: {
+                entry: filePath,
+              },
+            } as any; // Type assertion: filePath removed, file.entry added
+          })
         : undefined,
     services: services || undefined,
     assets: assets || undefined,
@@ -754,7 +751,7 @@ async function pushCommand(options: { force?: boolean }) {
       models: [],
     };
 
-    // Convert routes to workspace format (action.file instead of action.source)
+    // Convert routes to workspace format (with actionId)
     // This ensures snapshot file format consistency with snapshot command
     const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
 

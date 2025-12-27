@@ -11,6 +11,7 @@ import { canonicalizeJson } from "./format-utils.js";
 
 /**
  * Write routes from snapshot to workspace
+ * Each route uses its own file.entry path
  */
 export function writeRoutesFromSnapshot(
   snapshot: any,
@@ -20,23 +21,15 @@ export function writeRoutesFromSnapshot(
     return;
   }
 
-  // Create a map of actions by route ID for quick lookup
-  const actionsMap = new Map<string, any>();
-  if (snapshot.actions && Array.isArray(snapshot.actions)) {
-    for (const action of snapshot.actions) {
-      // Extract route ID from action ID: "action-{routeId}" -> "{routeId}"
-      const routeId = action.id.replace(/^action-/, "");
-      actionsMap.set(routeId, action);
-    }
-  }
-
   for (const route of snapshot.routes) {
-    // Convert route path to directory structure
-    // Example: "/playlists/:id" -> "routes/playlists/:id"
-    const routePath = route.path.startsWith("/")
-      ? route.path.slice(1)
-      : route.path;
-    const routeDir = path.join(projectRoot, "routes", routePath);
+    if (!route.file?.entry) {
+      console.warn(`⚠ Route ${route.id} missing file.entry, skipping write to workspace.`);
+      continue;
+    }
+
+    // Use route's file.entry path
+    const routeJsonPath = path.join(projectRoot, route.file.entry);
+    const routeDir = path.dirname(routeJsonPath);
 
     // Create directory if it doesn't exist
     if (!fs.existsSync(routeDir)) {
@@ -44,7 +37,6 @@ export function writeRoutesFromSnapshot(
     }
 
     // Write route.json
-    const routeJsonPath = path.join(routeDir, "route.json");
     const routeJson = {
       method: route.method,
       path: route.path,
@@ -55,29 +47,12 @@ export function writeRoutesFromSnapshot(
       canonicalizeJson(routeJson, ["method", "path", "action"]),
       "utf-8"
     );
-
-    // Write action.ts (if action exists)
-    const routeId = `${route.method}:${route.path}`;
-    const action = actionsMap.get(routeId);
-    if (action) {
-      const actionPath = path.join(routeDir, "action.ts");
-      // Normalize line endings to LF
-      const actionCode = action.code.replace(/\r\n/g, "\n");
-      fs.writeFileSync(actionPath, actionCode, "utf-8");
-
-      // Write config.ts if configCode exists
-      if (action.configCode) {
-        const configPath = path.join(routeDir, "config.ts");
-        const configCode = action.configCode.replace(/\r\n/g, "\n");
-        fs.writeFileSync(configPath, configCode, "utf-8");
-      }
-    }
   }
 }
 
 /**
  * Write actions from snapshot to workspace
- * Actions are written to their corresponding route directories
+ * Each action uses its own file.entry path
  */
 export function writeActionsFromSnapshot(
   snapshot: any,
@@ -87,50 +62,37 @@ export function writeActionsFromSnapshot(
     return;
   }
 
-  // Create a map of routes by route ID for quick lookup
-  const routesMap = new Map<string, any>();
-  if (snapshot.routes && Array.isArray(snapshot.routes)) {
-    for (const route of snapshot.routes) {
-      routesMap.set(route.id, route);
-    }
-  }
-
   for (const action of snapshot.actions) {
-    // Extract route ID from action ID: "action-{routeId}" -> "{routeId}"
-    const routeId = action.id.replace(/^action-/, "");
-    const route = routesMap.get(routeId);
-
-    if (!route) {
-      // Route not found, skip this action
+    if (!action.file?.entry) {
+      console.warn(`⚠ Action ${action.id} missing file.entry, skipping write to workspace.`);
       continue;
     }
 
-    // Use route's action.file path
-    if (route.action?.file) {
-      const actionPath = path.resolve(projectRoot, route.action.file);
-      const actionDir = path.dirname(actionPath);
+    // Use action's file.entry path
+    const actionPath = path.join(projectRoot, action.file.entry);
+    const actionDir = path.dirname(actionPath);
 
-      // Create directory if it doesn't exist
-      if (!fs.existsSync(actionDir)) {
-        fs.mkdirSync(actionDir, { recursive: true });
-      }
+    // Create directory if it doesn't exist
+    if (!fs.existsSync(actionDir)) {
+      fs.mkdirSync(actionDir, { recursive: true });
+    }
 
-      // Normalize line endings to LF
-      const actionCode = action.code.replace(/\r\n/g, "\n");
-      fs.writeFileSync(actionPath, actionCode, "utf-8");
+    // Normalize line endings to LF
+    const actionCode = action.code.replace(/\r\n/g, "\n");
+    fs.writeFileSync(actionPath, actionCode, "utf-8");
 
-      // Write config.ts if configCode exists
-      if (action.configCode) {
-        const configPath = path.join(actionDir, "config.ts");
-        const configCode = action.configCode.replace(/\r\n/g, "\n");
-        fs.writeFileSync(configPath, configCode, "utf-8");
-      }
+    // Write config.ts if configCode exists (in same directory as action)
+    if (action.configCode) {
+      const configPath = path.join(actionDir, "config.ts");
+      const configCode = action.configCode.replace(/\r\n/g, "\n");
+      fs.writeFileSync(configPath, configCode, "utf-8");
     }
   }
 }
 
 /**
  * Write jobs from snapshot to workspace
+ * Each job uses its own file.entry path
  */
 export function writeJobsFromSnapshot(
   snapshot: any,
@@ -141,15 +103,20 @@ export function writeJobsFromSnapshot(
   }
 
   for (const job of snapshot.jobs) {
-    const jobDir = path.join(projectRoot, "jobs", job.id);
+    if (!job.file?.entry) {
+      console.warn(`⚠ Job ${job.id} missing file.entry, skipping write to workspace.`);
+      continue;
+    }
+
+    // Use job's file.entry path
+    const jobPath = path.join(projectRoot, job.file.entry);
+    const jobDir = path.dirname(jobPath);
 
     // Create directory if it doesn't exist
     if (!fs.existsSync(jobDir)) {
       fs.mkdirSync(jobDir, { recursive: true });
     }
 
-    // Write job.ts
-    const jobPath = path.join(jobDir, "job.ts");
     // Normalize line endings to LF
     const jobCode = job.code.replace(/\r\n/g, "\n");
     fs.writeFileSync(jobPath, jobCode, "utf-8");
@@ -158,6 +125,7 @@ export function writeJobsFromSnapshot(
 
 /**
  * Write models from snapshot to workspace
+ * Each model uses its own file.entry path
  */
 export function writeModelsFromSnapshot(
   snapshot: any,
@@ -168,7 +136,14 @@ export function writeModelsFromSnapshot(
   }
 
   for (const model of snapshot.models) {
-    const modelDir = path.join(projectRoot, "models", model.modelName);
+    if (!model.file?.entry) {
+      console.warn(`⚠ Model ${model.modelName} missing file.entry, skipping write to workspace.`);
+      continue;
+    }
+
+    // Use model's file.entry path
+    const modelPath = path.join(projectRoot, model.file.entry);
+    const modelDir = path.dirname(modelPath);
 
     // Create directory if it doesn't exist
     if (!fs.existsSync(modelDir)) {
@@ -176,7 +151,6 @@ export function writeModelsFromSnapshot(
     }
 
     // Write model.json (canonicalized)
-    const modelPath = path.join(modelDir, "model.json");
     const modelJson: any = {
       modelName: model.modelName,
       fields: model.fields,

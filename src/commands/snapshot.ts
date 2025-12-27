@@ -41,10 +41,7 @@ interface StudioSnapshot {
     file: {
       entry: string;
     };
-    action: {
-      file: string;
-      export: "default";
-    };
+    actionId?: string;
   }>;
   actions?: Array<{
     id: string;
@@ -166,6 +163,9 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     // Calculate route.json relative path
     const routeJsonRelativePath = getRelativePath(routeJsonPath, projectRoot);
 
+    // Generate actionId from route ID
+    const actionId = `action-${routeId}`;
+
     routes.push({
       id: routeId,
       method: routeJson.method,
@@ -173,10 +173,7 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
       file: {
         entry: routeJsonRelativePath,
       },
-      action: {
-        file: actionRelativePath,
-        export: "default",
-      },
+      actionId,
     });
   }
 
