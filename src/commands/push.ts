@@ -668,18 +668,8 @@ async function pushCommand(options: { force?: boolean }) {
       }
     }
 
-    if (hasConflicts) {
-      console.error("\n✖ Push completed with conflicts");
-      console.error("  Resolve conflicts and push again");
-      process.exit(1);
-    }
-
-    if (!hasSuccess) {
-      console.error("✖ No domains were pushed");
-      process.exit(1);
-    }
-
-    // 10. Update snapshot file with new hashes
+    // 10. Update snapshot file with new hashes (even if conflicts exist)
+    // This ensures snapshot.json has the latest currentHash values for next push
     const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
     const snapshotDir = path.dirname(snapshotPath);
 
@@ -692,6 +682,7 @@ async function pushCommand(options: { force?: boolean }) {
       snapshotFormatVersion: 1,
       project: snapshot.project,
       routes: [],
+      actions: [],
       jobs: [],
       models: [],
     };
@@ -701,22 +692,27 @@ async function pushCommand(options: { force?: boolean }) {
     const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
 
     // Update with new data and hashes
+    // For conflicts, use currentHash from backend so next push can use correct lastKnownHash
     const snapshotToSave = {
       snapshotFormatVersion: 1,
       project: snapshot.project,
       routes: routesInWorkspaceFormat,
+      actions: snapshot.actions || [],
       jobs: snapshot.jobs || [],
       models: snapshot.models || [],
       services: snapshot.services,
       assets: snapshot.assets,
       hashes: {
-        routes: results?.routes?.hash || routesHash,
-        ...(results?.actions?.hash && { actions: results.actions.hash }),
-        ...(results?.jobs?.hash && { jobs: results.jobs.hash }),
-        ...(results?.models?.hash && { models: results.models.hash }),
-        ...(actionsHash && !results?.actions?.hash && { actions: actionsHash }),
-        ...(jobsHash && !results?.jobs?.hash && { jobs: jobsHash }),
-        ...(modelsHash && !results?.models?.hash && { models: modelsHash }),
+        routes:
+          results?.routes?.hash || results?.routes?.currentHash || routesHash,
+        // Use currentHash if conflict, hash if success, local hash if neither
+        actions:
+          results?.actions?.hash ||
+          results?.actions?.currentHash ||
+          actionsHash,
+        jobs: results?.jobs?.hash || results?.jobs?.currentHash || jobsHash,
+        models:
+          results?.models?.hash || results?.models?.currentHash || modelsHash,
         algorithm: algorithmHash,
       },
       ...(existingSnapshot.serverId && { serverId: existingSnapshot.serverId }),
@@ -767,6 +763,18 @@ async function pushCommand(options: { force?: boolean }) {
         .relative(projectRoot, liveModelsPath)
         .replace(/\\/g, "/");
       console.log(`✔ LiveModels generated: ${liveModelsRelativePath}`);
+    }
+
+    // 12. Check conflicts after saving snapshot
+    if (hasConflicts) {
+      console.error("\n✖ Push completed with conflicts");
+      console.error("  Resolve conflicts and push again");
+      process.exit(1);
+    }
+
+    if (!hasSuccess) {
+      console.error("✖ No domains were pushed");
+      process.exit(1);
     }
 
     console.log("\n✔ Push completed successfully");
