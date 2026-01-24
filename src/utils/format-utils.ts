@@ -185,9 +185,7 @@ export function canonicalizeActions(actions: any[]): any[] {
       }
       return formatted;
     });
-}
-
-/**
+}/**
  * Canonicalize workspace files for a specific domain
  */
 export function canonicalizeWorkspace(
@@ -286,4 +284,3 @@ export function canonicalizeSnapshot(
 
   return result;
 }
-
