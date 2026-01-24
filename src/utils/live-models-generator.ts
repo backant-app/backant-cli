@@ -227,9 +227,7 @@ export function generateLiveModels(
   serverId: string,
   baseUrl: string
 ): string {
-  const modelTypes = models
-    .map((m) => generateModelType(m))
-    .join("\n\n");
+  const modelTypes = models.map((m) => generateModelType(m)).join("\n\n");
 
   return `/**
  * LiveModels Contract & SDK Instance

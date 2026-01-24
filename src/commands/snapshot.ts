@@ -5,11 +5,22 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
+import {
+  calculateDomainHash,
+  calculateAlgorithmHash,
+} from "../utils/hash-utils.js";
+import {
+  canonicalizeRoutes,
+  canonicalizeJobs,
+  canonicalizeModels,
+  canonicalizeActions,
+} from "../utils/format-utils.js";
 
 interface Config {
   name: string;
   version: string;
   schemaVersion: number;
+  autoFormat?: boolean;
 }
 
 interface RouteJson {
@@ -19,7 +30,7 @@ interface RouteJson {
 }
 
 interface StudioSnapshot {
-  version: "1.0";
+  snapshotFormatVersion: number;
   project: {
     name: string;
   };
@@ -27,18 +38,36 @@ interface StudioSnapshot {
     id: string;
     method: string;
     path: string;
-    action: {
-      file: string;
-      export: "default";
+    file: {
+      entry: string;
+    };
+    actionId?: string;
+  }>;
+  actions?: Array<{
+    id: string;
+    code: string;
+    configCode?: string;
+    file: {
+      entry: string;
     };
   }>;
   jobs?: Array<{
     id: string;
     code: string;
+    file: {
+      entry: string;
+    };
   }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
   models?: ModelDefinition[];
+  hashes?: {
+    routes?: string;
+    actions?: string;
+    jobs?: string;
+    models?: string;
+    algorithm?: string;
+  };
 }
 
 function loadConfig(projectRoot: string): Config | null {
@@ -131,50 +160,234 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
+    // Calculate route.json relative path
+    const routeJsonRelativePath = getRelativePath(routeJsonPath, projectRoot);
+
+    // Generate actionId from route ID
+    const actionId = `action-${routeId}`;
+
     routes.push({
       id: routeId,
       method: routeJson.method,
       path: routeJson.path,
-      action: {
-        file: actionRelativePath,
-        export: "default",
+      file: {
+        entry: routeJsonRelativePath,
       },
+      actionId,
     });
   }
 
   return routes;
 }
 
-function generateSnapshot(projectRoot: string): StudioSnapshot {
+function scanActions(projectRoot: string): StudioSnapshot["actions"] {
+  const routesDir = path.join(projectRoot, "routes");
+  const actionsMap = new Map<
+    string,
+    { id: string; code: string; configCode?: string; file: { entry: string } }
+  >();
+
+  if (!fs.existsSync(routesDir)) {
+    return undefined;
+  }
+
+  const routeJsonPaths = collectRouteJsonFiles(routesDir);
+
+  for (const routeJsonPath of routeJsonPaths) {
+    const routeJson = readRouteJson(routeJsonPath);
+
+    if (
+      !routeJson ||
+      !routeJson.method ||
+      !routeJson.path ||
+      !routeJson.action
+    ) {
+      continue;
+    }
+
+    // Resolve action path relative to route.json location
+    const actionFullPath = path.resolve(
+      path.dirname(routeJsonPath),
+      routeJson.action
+    );
+
+    if (!fs.existsSync(actionFullPath)) {
+      continue;
+    }
+
+    // Generate route ID and action ID
+    const routeId = `${routeJson.method}:${routeJson.path}`;
+    const actionId = `action-${routeId}`;
+
+    // Read action source
+    const actionSource = fs.readFileSync(actionFullPath, "utf-8");
+
+    // Try to read config.ts if it exists
+    const actionDir = path.dirname(actionFullPath);
+    const configPath = path.join(actionDir, "config.ts");
+    const configCode = fs.existsSync(configPath)
+      ? fs.readFileSync(configPath, "utf-8")
+      : undefined;
+
+    // Calculate action.ts relative path
+    const actionRelativePath = getRelativePath(actionFullPath, projectRoot);
+
+    // Add action to map (deduplicate by actionId)
+    if (!actionsMap.has(actionId)) {
+      actionsMap.set(actionId, {
+        id: actionId,
+        code: actionSource,
+        file: {
+          entry: actionRelativePath,
+        },
+        ...(configCode && { configCode }),
+      });
+    }
+  }
+
+  return actionsMap.size > 0
+    ? Array.from(actionsMap.values()).sort((a, b) => a.id.localeCompare(b.id))
+    : undefined;
+}
+
+function generateSnapshot(projectRoot: string): StudioSnapshot & {
+  serverId?: string;
+  version?: number;
+  pushedAt?: string;
+  createdAt?: string;
+} {
   const config = loadConfig(projectRoot);
 
   if (!config) {
     process.exit(1);
   }
 
+  // Load existing snapshot to preserve metadata fields
+  const existingSnapshotPath = path.join(
+    projectRoot,
+    ".bestudio",
+    "snapshot.json"
+  );
+  let existingSnapshot: any = null;
+  if (fs.existsSync(existingSnapshotPath)) {
+    try {
+      const content = fs.readFileSync(existingSnapshotPath, "utf-8");
+      existingSnapshot = JSON.parse(content);
+    } catch {
+      // Parse error - ignore and continue
+    }
+  }
+
   const routes = scanRoutes(projectRoot);
-  const jobs = scanJobs(projectRoot);
+  const actions = scanActions(projectRoot);
+  const jobsRaw = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
-  const models = scanModels(projectRoot);
+  const modelsRaw = scanModels(projectRoot);
 
-  return {
-    version: "1.0",
+  // Add file.entry to jobs
+  const jobs = jobsRaw.map((job) => ({
+    id: job.id,
+    code: job.code,
+    file: {
+      entry: job.filePath,
+    },
+  }));
+
+  // Add file.entry to models
+  const models = modelsRaw.map((model) => ({
+    ...model,
+    file: {
+      entry: model.filePath,
+    },
+  }));
+
+  // Convert routes to hash format (with actionId instead of action.file)
+  // For hash calculation, we need routes with actionId references
+  const routesForHash = routes.map((route) => {
+    // Generate actionId from route ID
+    const actionId = `action-${route.id}`;
+    return {
+      id: route.id,
+      method: route.method,
+      path: route.path,
+      actionId,
+      file: route.file,
+    };
+  });
+
+  // Calculate hashes
+  // Routes hash includes only route metadata (method, path, actionId)
+  const routesHash = calculateDomainHash("routes", routesForHash);
+
+  // Actions hash includes action code
+  const actionsHash = actions
+    ? calculateDomainHash("actions", actions)
+    : undefined;
+
+  // Jobs hash (include file.entry)
+  const jobsHash =
+    jobs.length > 0 ? calculateDomainHash("jobs", jobs) : undefined;
+
+  // Models hash
+  const modelsHash =
+    models.length > 0 ? calculateDomainHash("models", models) : undefined;
+
+  const algorithmHash = calculateAlgorithmHash();
+
+  const snapshot: StudioSnapshot & {
+    serverId?: string;
+    version?: number;
+    pushedAt?: string;
+    createdAt?: string;
+  } = {
+    snapshotFormatVersion: 1,
     project: {
       name: config.name,
     },
-    routes,
-    jobs:
-      jobs.length > 0
-        ? jobs.map((j) => ({ id: j.id, code: j.code }))
-        : undefined,
+    routes: canonicalizeRoutes(routes),
+    actions: actions ? canonicalizeActions(actions) : undefined,
+    jobs: jobs.length > 0 ? canonicalizeJobs(jobs) : undefined,
     services: services || undefined,
     assets: assets || undefined,
-    models: models.length > 0 ? models : undefined,
+    models: models.length > 0 ? canonicalizeModels(models) : undefined,
+    hashes: {
+      routes: routesHash,
+      ...(actionsHash && { actions: actionsHash }),
+      ...(jobsHash && { jobs: jobsHash }),
+      ...(modelsHash && { models: modelsHash }),
+      algorithm: algorithmHash,
+    },
   };
+
+  // Preserve metadata fields from existing snapshot
+  if (existingSnapshot) {
+    if (existingSnapshot.serverId) {
+      snapshot.serverId = existingSnapshot.serverId;
+    }
+    if (existingSnapshot.version !== undefined) {
+      snapshot.version = existingSnapshot.version;
+    }
+    if (existingSnapshot.pushedAt) {
+      snapshot.pushedAt = existingSnapshot.pushedAt;
+    }
+    if (existingSnapshot.createdAt) {
+      snapshot.createdAt = existingSnapshot.createdAt;
+    }
+  }
+
+  return snapshot;
 }
 
-function writeSnapshot(snapshot: StudioSnapshot, outputPath: string): void {
+function writeSnapshot(
+  snapshot: StudioSnapshot & {
+    serverId?: string;
+    version?: number;
+    pushedAt?: string;
+    createdAt?: string;
+  },
+  outputPath: string
+): void {
   const outputDir = path.dirname(outputPath);
 
   // Create .bestudio directory if it doesn't exist
