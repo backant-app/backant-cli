@@ -6,6 +6,8 @@ import { loginCommandDefinition } from "./commands/login.js";
 import { pushCommandDefinition } from "./commands/push.js";
 import { pullCommandDefinition } from "./commands/pull.js";
 import { formatCommandDefinition } from "./commands/format.js";
+import { applicationAuthCommand } from "./commands/application-auth.js";
+import { secretsCommand } from "./commands/secrets.js";
 
 const program = new Command();
 
@@ -21,6 +23,8 @@ program.addCommand(loginCommandDefinition);
 program.addCommand(pushCommandDefinition);
 program.addCommand(pullCommandDefinition);
 program.addCommand(formatCommandDefinition);
+program.addCommand(applicationAuthCommand);
+program.addCommand(secretsCommand);
 
 program.parse(process.argv);
 

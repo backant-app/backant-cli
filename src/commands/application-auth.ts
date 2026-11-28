@@ -1,0 +1,251 @@
+import { Command } from "commander";
+import fs from "node:fs";
+import path from "node:path";
+import { request, withServer } from "./data-exploration.js";
+
+type ProjectConfig = { name: string; applicationAuth?: Record<string, any>; [key: string]: unknown };
+function configPath() { return path.join(process.cwd(), "bestudio.config.json"); }
+function readConfig(): ProjectConfig {
+  const file = configPath();
+  if (!fs.existsSync(file)) throw new Error("bestudio.config.json not found; run this command from a BE Studio project.");
+  try { return JSON.parse(fs.readFileSync(file, "utf8")) as ProjectConfig; }
+  catch { throw new Error("bestudio.config.json contains invalid JSON."); }
+}
+function writeConfig(config: ProjectConfig) { fs.writeFileSync(configPath(), `${JSON.stringify(config, null, 2)}\n`, "utf8"); }
+function csv(value?: string): string[] { return value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []; }
+
+const auth = new Command("auth").description("Configure application authentication and access");
+auth.command("inspect").description("Read application auth configuration from a live server")
+  .option("--server <id-or-name>", "Target server ID or accessible server name")
+  .option("--env <environment>", "Target environment (dev, staging, prod)")
+  .option("--url <apiUrl>", "BE Studio API URL")
+  .option("--token <token>", "BE Studio platform access token")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { server?: string; env?: string; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}`);
+      if (options.json) console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, applicationAuth: result.data }, null, 2));
+      else if (!result.data) console.log(`Application auth is not configured for ${ctx.serverId}/${ctx.env}.`);
+      else console.log(`${result.data.enabled ? "enabled" : "disabled"} — ${result.data.template}; ${result.data.roles?.length || 0} role(s); ${result.data.profileFields?.length || 0} profile field(s)`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+auth.command("users").description("List application users without password or session fields")
+  .option("--limit <number>", "Page size (1–100)", "50")
+  .option("--offset <number>", "Zero-based offset", "0")
+  .option("--server <id-or-name>", "Target server ID or accessible server name")
+  .option("--env <environment>", "Target environment (dev, staging, prod)")
+  .option("--url <apiUrl>", "BE Studio API URL")
+  .option("--token <token>", "BE Studio platform access token")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { limit: string; offset: string; server?: string; env?: string; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const limit = Number(options.limit);
+      const offset = Number(options.offset);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) throw new Error("limit must be 1–100 and offset must be non-negative.");
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/users?limit=${limit}&offset=${offset}`);
+      if (options.json) console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, ...result.data }, null, 2));
+      else {
+        console.log(`Application users — ${result.data.total} total (showing ${result.data.users.length})`);
+        for (const user of result.data.users) console.log(`${user._id}  ${user.email}  [${user.status}]  roles: ${(user.roles || []).join(", ") || "none"}`);
+      }
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+auth.command("templates").description("List supported application auth templates").action(() => {
+  console.log("basic-auth — register, login, logout, sessions, profile");
+  console.log("role-based — basic-auth plus configurable roles and permissions");
+  console.log("saas — role-based plus organizations, memberships, and organization-scoped data policies");
+  console.log("advanced-access-control — SaaS plus deny-by-default model policies and custom authorization policies");
+});
+
+auth.command("add <template>").description("Enable an application auth template in this project")
+  .option("--force", "replace existing application auth configuration")
+  .action((template: string, options: { force?: boolean }) => {
+    try {
+      const rank: Record<string, number> = { "basic-auth": 0, "role-based": 1, saas: 2, "advanced-access-control": 3 };
+      if (!(template in rank)) throw new Error("Supported templates are basic-auth, role-based, saas, and advanced-access-control.");
+      const config = readConfig();
+      const existing = config.applicationAuth?.enabled && !options.force ? config.applicationAuth : {};
+      const previous = typeof existing.template === "string" ? existing.template : "basic-auth";
+      const selected = !options.force && rank[previous] > rank[template] ? previous : template;
+      const roles = Array.isArray(existing.roles) ? existing.roles : [];
+      if (rank[selected] >= 1 && !roles.some((role: any) => role.name === "Admin")) roles.push({ name: "Admin", permissions: ["*"] });
+      if (rank[selected] >= 1 && !roles.some((role: any) => role.name === "Member")) roles.push({ name: "Member", permissions: [] });
+      config.applicationAuth = {
+        ...existing,
+        enabled: true,
+        template: selected,
+        registrationEnabled: existing.registrationEnabled ?? true,
+        sessionTtlSeconds: existing.sessionTtlSeconds ?? 604800,
+        profileFields: existing.profileFields ?? ["displayName", "avatarUrl", "bio"],
+        roles,
+        ...(rank[selected] >= 1 && { defaultRole: existing.defaultRole ?? "Member" }),
+        ...(rank[selected] >= 2 && { organizationsEnabled: true, dataAccessMode: "deny-unconfigured", dataPolicies: existing.dataPolicies ?? {} }),
+        ...(rank[selected] >= 3 && { customPolicies: existing.customPolicies ?? {} }),
+      };
+      writeConfig(config);
+      console.log(`✔ ${selected} profile applied to bestudio.config.json. Existing auth settings were preserved; run bestudio validate, snapshot, then push.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+auth.command("disable").description("Disable application authentication for the next push").action(() => {
+  try {
+    const config = readConfig();
+    if (!config.applicationAuth) throw new Error("This project has no application auth configuration.");
+    config.applicationAuth.enabled = false;
+    writeConfig(config);
+    console.log("✔ Application auth disabled in bestudio.config.json. Push the project to apply it.");
+  } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+});
+
+const roles = auth.command("role").description("Manage role definitions in bestudio.config.json");
+roles.command("add <name>").option("--permissions <list>", "Comma-separated permission names")
+  .action((name: string, options: { permissions?: string }) => {
+    try {
+      const config = readConfig();
+      if (!config.applicationAuth?.enabled) throw new Error("Enable application auth first with bestudio auth add.");
+      const all = Array.isArray(config.applicationAuth.roles) ? config.applicationAuth.roles : [];
+      if (all.some((role: any) => String(role.name).toLowerCase() === name.toLowerCase())) throw new Error(`Role ${name} already exists.`);
+      all.push({ name, permissions: csv(options.permissions) });
+      config.applicationAuth.roles = all;
+      writeConfig(config);
+      console.log(`✔ Role ${name} added. Push the project to apply it.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+roles.command("remove <name>").action((name: string) => {
+  try {
+    const config = readConfig();
+    const authConfig = config.applicationAuth;
+    if (!authConfig?.enabled || !Array.isArray(authConfig.roles)) throw new Error("Application roles are not configured.");
+    if (authConfig.defaultRole === name) throw new Error("Remove or change the defaultRole before removing it.");
+    const next = authConfig.roles.filter((role: any) => role.name !== name);
+    if (next.length === authConfig.roles.length) throw new Error(`Role ${name} was not found.`);
+    authConfig.roles = next;
+    writeConfig(config);
+    console.log(`✔ Role ${name} removed from project config. Push the project to apply it.`);
+  } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+});
+
+const policies = auth.command("policy").description("Manage named application authorization policies");
+policies.command("add <name>")
+  .option("--roles <list>", "Allowed application roles")
+  .option("--permissions <list>", "Required application permissions")
+  .option("--organization-roles <list>", "Allowed organization roles")
+  .option("--organization-permissions <list>", "Required organization permissions")
+  .option("--organization-required", "Require a selected active organization membership")
+  .action((name: string, options: { roles?: string; permissions?: string; organizationRoles?: string; organizationPermissions?: string; organizationRequired?: boolean }) => {
+    try {
+      const config = readConfig();
+      if (!config.applicationAuth?.enabled) throw new Error("Enable application auth first.");
+      if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(name)) throw new Error("Policy name is invalid.");
+      const current = config.applicationAuth.customPolicies || {};
+      if (current[name]) throw new Error(`Policy ${name} already exists.`);
+      config.applicationAuth.customPolicies = {
+        ...current,
+        [name]: {
+          ...(options.roles && { roles: csv(options.roles) }),
+          ...(options.permissions && { permissions: csv(options.permissions) }),
+          ...(options.organizationRoles && { organizationRoles: csv(options.organizationRoles) }),
+          ...(options.organizationPermissions && { organizationPermissions: csv(options.organizationPermissions) }),
+          ...(options.organizationRequired && { organizationRequired: true }),
+        },
+      };
+      writeConfig(config);
+      console.log(`✔ Policy ${name} added. Reference it from route metadata.auth.policies, Action config authorization.policies, or model data policies, then push.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+auth.command("data-policy <model>")
+  .description("Set server-enforced model access rules")
+  .option("--read <scope>", "Read scope: deny, public, authenticated, user, organization", "deny")
+  .option("--create <scope>", "Create scope", "deny")
+  .option("--update <scope>", "Update scope", "deny")
+  .option("--delete <scope>", "Delete scope", "deny")
+  .option("--owner-field <field>", "Ownership field for user scope", "userId")
+  .option("--organization-field <field>", "Organization field for organization scope", "organizationId")
+  .option("--roles <list>", "Required application roles")
+  .option("--permissions <list>", "Required application permissions")
+  .option("--policies <list>", "Required named custom policies")
+  .action((model: string, options: { read: string; create: string; update: string; delete: string; ownerField: string; organizationField: string; roles?: string; permissions?: string; policies?: string }) => {
+    try {
+      const config = readConfig();
+      const authConfig = config.applicationAuth;
+      if (!authConfig?.enabled) throw new Error("Enable application auth first.");
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(model)) throw new Error("Model name is invalid.");
+      const accessRule = (scope: string) => {
+        if (!["deny", "public", "authenticated", "user", "organization"].includes(scope)) throw new Error(`Invalid access scope: ${scope}`);
+        if (scope === "organization" && authConfig.organizationsEnabled !== true) throw new Error("Apply the SaaS template before using organization scope.");
+        return {
+          scope,
+          ...(scope === "user" && { ownerField: options.ownerField }),
+          ...(scope === "organization" && { organizationField: options.organizationField }),
+          ...(options.roles && { roles: csv(options.roles) }),
+          ...(options.permissions && { permissions: csv(options.permissions) }),
+          ...(options.policies && { policies: csv(options.policies) }),
+        };
+      };
+      const dataPolicies = authConfig.dataPolicies || {};
+      dataPolicies[model] = { read: accessRule(options.read), create: accessRule(options.create), update: accessRule(options.update), delete: accessRule(options.delete) };
+      authConfig.dataPolicies = dataPolicies;
+      writeConfig(config);
+      console.log(`✔ Data policy for ${model} saved. Push the project to enforce it in model CRUD.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+auth.command("email").command("configure")
+  .description("Configure the runtime email provider used for auth messages")
+  .requiredOption("--provider <provider>", "Email provider: resend or smtp")
+  .requiredOption("--from <address>", "Verified sender address")
+  .requiredOption("--public-base-url <url>", "Application frontend base URL")
+  .option("--smtp-host <host>", "SMTP hostname (required for smtp)")
+  .option("--smtp-port <port>", "SMTP port (default 587)")
+  .option("--smtp-secure", "Use implicit TLS (typically port 465)")
+  .option("--verification", "Enable email verification")
+  .option("--password-reset", "Enable password reset email")
+  .action((options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; verification?: boolean; passwordReset?: boolean }) => {
+    try {
+      if (options.provider !== "resend" && options.provider !== "smtp") throw new Error("Provider must be resend or smtp.");
+      const baseUrl = new URL(options.publicBaseUrl);
+      if (baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost") throw new Error("Public base URL must use HTTPS.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.from) || /[\r\n]/.test(options.from)) throw new Error("Sender must be a valid email address.");
+      if (options.provider === "smtp" && !options.smtpHost) throw new Error("--smtp-host is required for SMTP.");
+      const project = readConfig();
+      if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with bestudio auth add.");
+      const servicesDir = path.join(process.cwd(), "services");
+      fs.mkdirSync(servicesDir, { recursive: true });
+      const providerConfig = options.provider === "resend"
+        ? { configByEnv: { dev: { from: options.from }, staging: { from: options.from }, prod: { from: options.from } } }
+        : { configByEnv: Object.fromEntries(["dev", "staging", "prod"].map((env) => [env, { from: options.from, host: options.smtpHost, port: Number(options.smtpPort || 587), secure: options.smtpSecure === true }])) };
+      fs.writeFileSync(path.join(servicesDir, "email.json"), JSON.stringify({ enabled: true, defaultProvider: options.provider, providers: { [options.provider]: providerConfig } }, null, 2) + "\n");
+      project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
+      writeConfig(project);
+      console.log(options.provider + " email configured. Set credentials with bestudio secrets set; run validate and push.");
+      console.log("Secrets are supplied from environment variables and the CLI never prints their values.");
+    } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
+  });
+
+auth.command("user-access <userId>")
+  .description("Grant configured roles and direct permissions to an application user")
+  .requiredOption("--roles <list>", "Comma-separated role names; use an empty string to clear roles")
+  .option("--permissions <list>", "Comma-separated direct permissions")
+  .option("--status <status>", "Set account status: active or disabled")
+  .option("--server <id-or-name>", "Target server ID or accessible server name")
+  .option("--env <environment>", "Target environment (dev, staging, prod)")
+  .option("--url <apiUrl>", "BE Studio API URL")
+  .option("--token <token>", "BE Studio platform access token")
+  .action(async (userId: string, options: { roles: string; permissions?: string; status?: "active" | "disabled"; server?: string; env?: string; url?: string; token?: string }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/users/${encodeURIComponent(userId)}/access`, {
+        method: "PUT",
+        body: JSON.stringify({ roles: csv(options.roles), permissions: csv(options.permissions), ...(options.status && { status: options.status }) }),
+      });
+      console.log(`✔ Access updated for application user ${result.data?.userId || userId}.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+export { auth as applicationAuthCommand };
