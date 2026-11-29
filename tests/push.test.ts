@@ -22,6 +22,22 @@ class ExitSignal extends Error {
   }
 }
 
+async function withoutCliOutput<T>(run: () => Promise<T>): Promise<T> {
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  const originalError = console.error;
+  console.log = () => {};
+  console.warn = () => {};
+  console.error = () => {};
+  try {
+    return await run();
+  } finally {
+    console.log = originalLog;
+    console.warn = originalWarn;
+    console.error = originalError;
+  }
+}
+
 describe("push", () => {
   const tempDirs: string[] = [];
   const servers: MockServerHandle[] = [];
@@ -170,13 +186,13 @@ describe("push", () => {
     servers.push(server);
 
     // 1. Explicit options
-    await pushCommand({
+    await withoutCliOutput(() => pushCommand({
       projectRoot: root,
       url: server.url,
       token: "flag-token",
       env: "prod",
       force: true,
-    });
+    }));
 
     assert.equal(server.requests.length, 1);
     assert.equal(server.requests[0].bodyJson.env, "prod");
@@ -214,65 +230,67 @@ describe("push", () => {
         throw new ExitSignal(code);
       }) as any;
 
-      // Case 1: flows conflict
-      await assert.rejects(
-        () =>
-          pushCommand(
-            {
-              projectRoot: root,
-              url: "http://127.0.0.1:1",
-              token: "t",
-              env: "dev",
-            },
-            {
-              pushSnapshot: async () => ({
-                routes: { success: true },
-                flows: { conflict: true, reason: "Flow modified remotely" },
-              }),
-            }
-          ),
-        (err: any) => err instanceof ExitSignal && err.code === 1
-      );
+      await withoutCliOutput(async () => {
+        // Case 1: flows conflict
+        await assert.rejects(
+          () =>
+            pushCommand(
+              {
+                projectRoot: root,
+                url: "http://127.0.0.1:1",
+                token: "t",
+                env: "dev",
+              },
+              {
+                pushSnapshot: async () => ({
+                  routes: { success: true },
+                  flows: { conflict: true, reason: "Flow modified remotely" },
+                }),
+              }
+            ),
+          (err: any) => err instanceof ExitSignal && err.code === 1
+        );
 
-      // Case 2: services error
-      await assert.rejects(
-        () =>
-          pushCommand(
-            {
-              projectRoot: root,
-              url: "http://127.0.0.1:1",
-              token: "t",
-              env: "dev",
-            },
-            {
-              pushSnapshot: async () => ({
-                routes: { success: true },
-                services: { success: false, error: "Invalid service schema" },
-              }),
-            }
-          ),
-        (err: any) => err instanceof ExitSignal && err.code === 1
-      );
+        // Case 2: services error
+        await assert.rejects(
+          () =>
+            pushCommand(
+              {
+                projectRoot: root,
+                url: "http://127.0.0.1:1",
+                token: "t",
+                env: "dev",
+              },
+              {
+                pushSnapshot: async () => ({
+                  routes: { success: true },
+                  services: { success: false, error: "Invalid service schema" },
+                }),
+              }
+            ),
+          (err: any) => err instanceof ExitSignal && err.code === 1
+        );
 
-      // Case 3: assets error
-      await assert.rejects(
-        () =>
-          pushCommand(
-            {
-              projectRoot: root,
-              url: "http://127.0.0.1:1",
-              token: "t",
-              env: "dev",
-            },
-            {
-              pushSnapshot: async () => ({
-                routes: { success: true },
-                assets: { success: false, error: "Assets quota exceeded" },
-              }),
-            }
-          ),
-        (err: any) => err instanceof ExitSignal && err.code === 1
-      );
+        // Case 3: assets error
+        await assert.rejects(
+          () =>
+            pushCommand(
+              {
+                projectRoot: root,
+                url: "http://127.0.0.1:1",
+                token: "t",
+                env: "dev",
+              },
+              {
+                pushSnapshot: async () => ({
+                  routes: { success: true },
+                  assets: { success: false, error: "Assets quota exceeded" },
+                }),
+              }
+            ),
+          (err: any) => err instanceof ExitSignal && err.code === 1
+        );
+      });
     } finally {
       process.exit = origExit;
     }
