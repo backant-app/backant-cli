@@ -9,6 +9,21 @@ import fs from "fs";
 import path from "path";
 import { canonicalizeJson } from "./format-utils.js";
 
+function resolveSafeWorkspacePath(
+  projectRoot: string,
+  relativePath: string
+): string | null {
+  const resolvedRoot = path.resolve(projectRoot);
+  const resolvedTarget = path.resolve(resolvedRoot, relativePath);
+  if (
+    resolvedTarget !== resolvedRoot &&
+    !resolvedTarget.startsWith(resolvedRoot + path.sep)
+  ) {
+    return null;
+  }
+  return resolvedTarget;
+}
+
 /**
  * Write routes from snapshot to workspace
  * Each route uses its own file.entry path
@@ -28,7 +43,11 @@ export function writeRoutesFromSnapshot(
     }
 
     // Use route's file.entry path
-    const routeJsonPath = path.join(projectRoot, route.file.entry);
+    const routeJsonPath = resolveSafeWorkspacePath(projectRoot, route.file.entry);
+    if (!routeJsonPath) {
+      console.warn(`⚠ Route ${route.id} has unsafe file.entry path, skipping.`);
+      continue;
+    }
     const routeDir = path.dirname(routeJsonPath);
 
     // Create directory if it doesn't exist
@@ -36,15 +55,33 @@ export function writeRoutesFromSnapshot(
       fs.mkdirSync(routeDir, { recursive: true });
     }
 
-    // Write route.json
-    const routeJson = {
-      method: route.method,
-      path: route.path,
-      action: "./action.ts",
-    };
+    let resolvedFlow: string | undefined = route.flowId || route.flow;
+    if (!resolvedFlow && !route.actionId && fs.existsSync(routeJsonPath)) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(routeJsonPath, "utf-8"));
+        if (typeof existing?.flow === "string" && existing.flow.trim() !== "") {
+          resolvedFlow = existing.flow;
+        }
+      } catch {
+        // Ignore parse error on existing file
+      }
+    }
+
+    // Write route.json preserving flow routes
+    const routeJson = resolvedFlow
+      ? {
+          method: route.method,
+          path: route.path,
+          flow: resolvedFlow,
+        }
+      : {
+          method: route.method,
+          path: route.path,
+          action: "./action.ts",
+        };
     fs.writeFileSync(
       routeJsonPath,
-      canonicalizeJson(routeJson, ["method", "path", "action"]),
+      canonicalizeJson(routeJson, ["method", "path", "action", "flow"]),
       "utf-8"
     );
   }
@@ -176,6 +213,51 @@ export function writeModelsFromSnapshot(
 }
 
 /**
+ * Write flows from snapshot to workspace
+ * Each flow uses its own file.entry path (or flows/<id>/flow.json)
+ */
+export function writeFlowsFromSnapshot(
+  snapshot: any,
+  projectRoot: string
+): void {
+  if (!snapshot.flows || !Array.isArray(snapshot.flows)) {
+    return;
+  }
+
+  for (const flowItem of snapshot.flows) {
+    const entryRelative =
+      flowItem.file?.entry ||
+      (flowItem.id ? path.join("flows", flowItem.id, "flow.json") : null);
+
+    if (!entryRelative || !flowItem.flow) {
+      console.warn(
+        `⚠ Flow ${flowItem.id || "unknown"} missing file.entry or flow body, skipping write to workspace.`
+      );
+      continue;
+    }
+
+    const flowPath = resolveSafeWorkspacePath(projectRoot, entryRelative);
+    if (!flowPath) {
+      console.warn(
+        `⚠ Flow ${flowItem.id || "unknown"} has unsafe file.entry path, skipping.`
+      );
+      continue;
+    }
+
+    const flowDir = path.dirname(flowPath);
+    if (!fs.existsSync(flowDir)) {
+      fs.mkdirSync(flowDir, { recursive: true });
+    }
+
+    fs.writeFileSync(
+      flowPath,
+      JSON.stringify(flowItem.flow, null, 2) + "\n",
+      "utf-8"
+    );
+  }
+}
+
+/**
  * Write snapshot to workspace for a specific domain
  */
 export function writeSnapshotToWorkspace(
@@ -195,6 +277,9 @@ export function writeSnapshotToWorkspace(
       break;
     case "models":
       writeModelsFromSnapshot(snapshot, projectRoot);
+      break;
+    case "flows":
+      writeFlowsFromSnapshot(snapshot, projectRoot);
       break;
     default:
       throw new Error(`Unknown domain: ${domain}`);

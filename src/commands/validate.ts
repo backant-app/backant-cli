@@ -6,7 +6,9 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels } from "../utils/model-scanner.js";
+import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { isCanonical } from "../utils/format-utils.js";
+import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
 
 interface Config {
   name: string;
@@ -19,39 +21,79 @@ interface Config {
   assets?: {
     enabled: boolean;
   };
+  applicationAuth?: Record<string, any>;
 }
 
 interface RouteJson {
   method: string;
   path: string;
-  action: string;
+  action?: string;
+  flow?: string;
+  metadata?: Record<string, any>;
 }
 
-interface ValidationError {
+export interface ValidationIssue {
   path: string;
   message: string;
 }
 
-const errors: ValidationError[] = [];
-const warnings: ValidationError[] = [];
-const stats = {
-  routes: 0,
-  actions: 0,
-  jobs: 0,
-  models: 0,
-};
-
-function addError(filePath: string, message: string) {
-  errors.push({ path: filePath, message });
+export interface ValidationStats {
+  routes: number;
+  actions: number;
+  jobs: number;
+  models: number;
+  flows: number;
 }
 
-function addWarning(filePath: string, message: string) {
-  warnings.push({ path: filePath, message });
+export interface ValidationResult {
+  valid: boolean;
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+  stats: ValidationStats;
 }
 
-function validateConfig(configPath: string): Config | null {
+export interface ValidateOptions {
+  skipTypeScript?: boolean;
+}
+
+interface ValidationContext {
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+  stats: ValidationStats;
+}
+
+function createValidationContext(): ValidationContext {
+  return {
+    errors: [],
+    warnings: [],
+    stats: {
+      routes: 0,
+      actions: 0,
+      jobs: 0,
+      models: 0,
+      flows: 0,
+    },
+  };
+}
+
+function addError(ctx: ValidationContext, filePath: string, message: string) {
+  ctx.errors.push({ path: filePath, message });
+}
+
+function addWarning(
+  ctx: ValidationContext,
+  filePath: string,
+  message: string
+) {
+  ctx.warnings.push({ path: filePath, message });
+}
+
+function validateConfig(
+  configPath: string,
+  ctx: ValidationContext
+): Config | null {
   if (!fs.existsSync(configPath)) {
-    addError("bestudio.config.json", "config file not found");
+    addError(ctx, "bestudio.config.json", "config file not found");
     return null;
   }
 
@@ -61,22 +103,58 @@ function validateConfig(configPath: string): Config | null {
 
     if (!config.name || !config.version || !config.schemaVersion) {
       addError(
+        ctx,
         "bestudio.config.json",
         "missing required fields: name, version, or schemaVersion"
       );
       return null;
     }
 
+    const applicationAuth = config.applicationAuth;
+    if (applicationAuth !== undefined) {
+      if (!applicationAuth || typeof applicationAuth !== "object" || Array.isArray(applicationAuth)) {
+        addError(ctx, "bestudio.config.json", "applicationAuth must be an object");
+      } else {
+        if (!["basic-auth", "role-based", "saas", "advanced-access-control"].includes(applicationAuth.template)) addError(ctx, "bestudio.config.json", "applicationAuth.template must be basic-auth, role-based, saas, or advanced-access-control");
+        if (applicationAuth.enabled !== undefined && typeof applicationAuth.enabled !== "boolean") addError(ctx, "bestudio.config.json", "applicationAuth.enabled must be boolean");
+        if (applicationAuth.profileFields !== undefined && (!Array.isArray(applicationAuth.profileFields) || applicationAuth.profileFields.some((field: unknown) => typeof field !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field) || /(password|secret|token|credential|hash|authorization|cookie)/i.test(field)))) addError(ctx, "bestudio.config.json", "applicationAuth.profileFields contains an invalid or reserved field");
+        if (applicationAuth.roles !== undefined && (!Array.isArray(applicationAuth.roles) || applicationAuth.roles.some((role: any) => !role || typeof role.name !== "string" || !Array.isArray(role.permissions) || role.permissions.some((permission: unknown) => typeof permission !== "string" || (permission !== "*" && !/^[A-Za-z0-9][A-Za-z0-9:._*-]{0,127}$/.test(permission)))))) addError(ctx, "bestudio.config.json", "applicationAuth.roles must contain role names and permission arrays");
+        if (applicationAuth.defaultRole !== undefined && !applicationAuth.roles?.some((role: any) => role.name === applicationAuth.defaultRole)) addError(ctx, "bestudio.config.json", "applicationAuth.defaultRole must refer to a configured role");
+        if (applicationAuth.email !== undefined && (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.publicBaseUrl !== "string" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean")) addError(ctx, "bestudio.config.json", "applicationAuth.email requires publicBaseUrl, verificationEnabled, and passwordResetEnabled");
+        if ((applicationAuth.template === "saas" || applicationAuth.template === "advanced-access-control") && (applicationAuth.organizationsEnabled !== true || applicationAuth.dataAccessMode !== "deny-unconfigured")) addError(ctx, "bestudio.config.json", "SaaS and Advanced Access Control require organizationsEnabled and deny-unconfigured data access");
+        if (applicationAuth.customPolicies !== undefined && (!applicationAuth.customPolicies || typeof applicationAuth.customPolicies !== "object" || Array.isArray(applicationAuth.customPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.customPolicies must be an object");
+        if (applicationAuth.dataPolicies !== undefined && (!applicationAuth.dataPolicies || typeof applicationAuth.dataPolicies !== "object" || Array.isArray(applicationAuth.dataPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.dataPolicies must be an object");
+        if (applicationAuth.dataPolicies && typeof applicationAuth.dataPolicies === "object") {
+          for (const [modelName, policy] of Object.entries(applicationAuth.dataPolicies as Record<string, any>)) {
+            if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(modelName) || !policy || typeof policy !== "object") { addError(ctx, "bestudio.config.json", `Invalid model access policy: ${modelName}`); continue; }
+            for (const operation of ["read", "create", "update", "delete"]) {
+              const rule = policy[operation];
+              if (!rule || typeof rule !== "object" || !["deny", "public", "authenticated", "user", "organization"].includes(rule.scope)) addError(ctx, "bestudio.config.json", `Invalid ${modelName}.${operation} data policy`);
+              if (rule?.scope === "user" && typeof rule.ownerField !== "string") addError(ctx, "bestudio.config.json", `${modelName}.${operation} user scope requires ownerField`);
+              if (rule?.scope === "organization" && (applicationAuth.organizationsEnabled !== true || typeof rule.organizationField !== "string")) addError(ctx, "bestudio.config.json", `${modelName}.${operation} organization scope requires organizationsEnabled and organizationField`);
+            }
+          }
+        }
+      }
+    }
+
     return config;
   } catch (error: any) {
-    addError("bestudio.config.json", `JSON parse error: ${error.message}`);
+    addError(
+      ctx,
+      "bestudio.config.json",
+      `JSON parse error: ${error.message}`
+    );
     return null;
   }
 }
 
-function validateRouteJson(routeJsonPath: string): RouteJson | null {
+function validateRouteJson(
+  routeJsonPath: string,
+  ctx: ValidationContext
+): RouteJson | null {
   if (!fs.existsSync(routeJsonPath)) {
-    addError(routeJsonPath, "route.json file not found");
+    addError(ctx, routeJsonPath, "route.json file not found");
     return null;
   }
 
@@ -87,6 +165,7 @@ function validateRouteJson(routeJsonPath: string): RouteJson | null {
     const validMethods = ["GET", "POST", "PUT", "DELETE", "PATCH"];
     if (!routeJson.method || !validMethods.includes(routeJson.method)) {
       addError(
+        ctx,
         routeJsonPath,
         `invalid method: ${
           routeJson.method
@@ -101,49 +180,81 @@ function validateRouteJson(routeJsonPath: string): RouteJson | null {
       !routeJson.path.startsWith("/")
     ) {
       addError(
+        ctx,
         routeJsonPath,
         `invalid path: ${routeJson.path}. Must be a string starting with "/"`
       );
       return null;
     }
 
-    if (!routeJson.action || typeof routeJson.action !== "string") {
+    if (!routeJson.action && !routeJson.flow) {
       addError(
+        ctx,
         routeJsonPath,
-        `invalid action: ${routeJson.action}. Must be a string path`
+        `invalid route definition: must specify either "action" or "flow"`
       );
       return null;
     }
 
+    if (routeJson.metadata !== undefined) {
+      if (!routeJson.metadata || typeof routeJson.metadata !== "object" || Array.isArray(routeJson.metadata)) {
+        addError(ctx, routeJsonPath, "metadata must be an object");
+      } else if (routeJson.metadata.auth !== undefined) {
+        const auth = routeJson.metadata.auth;
+        if (!auth || typeof auth !== "object" || Array.isArray(auth)) addError(ctx, routeJsonPath, "metadata.auth must be an object");
+        else {
+          if (auth.required !== undefined && typeof auth.required !== "boolean") addError(ctx, routeJsonPath, "metadata.auth.required must be boolean");
+          for (const key of ["roles", "permissions", "scopes", "organizationRoles", "organizationPermissions", "policies"]) if (auth[key] !== undefined && (!Array.isArray(auth[key]) || auth[key].some((value: unknown) => typeof value !== "string"))) addError(ctx, routeJsonPath, `metadata.auth.${key} must be a string array`);
+          if (auth.organizationRequired !== undefined && typeof auth.organizationRequired !== "boolean") addError(ctx, routeJsonPath, "metadata.auth.organizationRequired must be boolean");
+        }
+      }
+    }
+
     return routeJson;
   } catch (error: any) {
-    addError(routeJsonPath, `JSON parse error: ${error.message}`);
+    addError(ctx, routeJsonPath, `JSON parse error: ${error.message}`);
     return null;
   }
 }
 
 function validateActionFile(
   actionPath: string,
-  routeJsonPath: string
+  routeJsonPath: string,
+  ctx: ValidationContext
 ): boolean {
   const fullPath = path.resolve(path.dirname(routeJsonPath), actionPath);
 
   if (!fs.existsSync(fullPath)) {
-    addError(actionPath, "action file not found");
+    addError(ctx, actionPath, "action file not found");
     return false;
   }
 
   if (!fullPath.endsWith(".ts")) {
-    addError(actionPath, "action file must have .ts extension");
+    addError(ctx, actionPath, "action file must have .ts extension");
     return false;
   }
 
   const content = fs.readFileSync(fullPath, "utf-8");
 
+  // Check for inline function syntax (basic check)
+  if (
+    content.includes("export default (") ||
+    content.includes("export default async (") ||
+    /export\s+default\s+(async\s+)?\(/.test(content)
+  ) {
+    addError(
+      ctx,
+      actionPath,
+      "inline function not allowed. Use: export default async function (...) {}"
+    );
+    return false;
+  }
+
   // Check for default export
   const defaultExportRegex = /export\s+default\s+(async\s+)?function/;
   if (!defaultExportRegex.test(content)) {
     addError(
+      ctx,
       actionPath,
       "action file must have default export: export default async function (...) {}"
     );
@@ -155,20 +266,9 @@ function validateActionFile(
     /export\s+(const|let|var|function|async\s+function)\s+\w+\s*=/;
   if (namedExportRegex.test(content) && !defaultExportRegex.test(content)) {
     addError(
+      ctx,
       actionPath,
       "action file must use default export, not named export"
-    );
-    return false;
-  }
-
-  // Check for inline function syntax (basic check)
-  if (
-    content.includes("export default (") ||
-    content.includes("export default async (")
-  ) {
-    addError(
-      actionPath,
-      "inline function not allowed. Use: export default async function (...) {}"
     );
     return false;
   }
@@ -178,7 +278,8 @@ function validateActionFile(
 
 function validateConfigFile(
   actionPath: string,
-  routeJsonPath: string
+  routeJsonPath: string,
+  ctx: ValidationContext
 ): boolean {
   // config.ts should be in the same directory as the action file
   const actionDir = path.dirname(
@@ -197,6 +298,7 @@ function validateConfigFile(
   const exportConstRegex = /export\s+const\s+\w+\s*=/;
   if (!exportConstRegex.test(content)) {
     addError(
+      ctx,
       configPath,
       "config.ts must use 'export const' format (e.g., export const total_chars = { value: 3500, options: {...} })"
     );
@@ -209,6 +311,7 @@ function validateConfigFile(
     /value\s*[:=]/.test(content) && /options\s*[:=]/.test(content);
   if (!hasValueAndOptions) {
     addError(
+      ctx,
       configPath,
       "config fields must have { value, options } structure"
     );
@@ -218,14 +321,14 @@ function validateConfigFile(
   // 3. Check for options.type
   const typePattern = /options\s*:\s*\{[^}]*type\s*:/;
   if (!typePattern.test(content)) {
-    addError(configPath, "config fields must have options.type");
+    addError(ctx, configPath, "config fields must have options.type");
     return false;
   }
 
   // 4. Check for options.label
   const labelPattern = /options\s*:\s*\{[^}]*label\s*:/;
   if (!labelPattern.test(content)) {
-    addError(configPath, "config fields must have options.label");
+    addError(ctx, configPath, "config fields must have options.label");
     return false;
   }
 
@@ -236,6 +339,7 @@ function validateConfigFile(
     const typeValue = match[1];
     if (!validTypes.includes(typeValue)) {
       addError(
+        ctx,
         configPath,
         `options.type must be one of: ${validTypes.join(
           ", "
@@ -263,6 +367,7 @@ function validateConfigFile(
       const numValue = parseFloat(valueStr);
       if (isNaN(numValue)) {
         addError(
+          ctx,
           configPath,
           `Field "${fieldName}": value must be a number when options.type is "number"`
         );
@@ -271,6 +376,7 @@ function validateConfigFile(
     } else if (typeValue === "string") {
       if (!valueStr.startsWith('"') && !valueStr.startsWith("'")) {
         addError(
+          ctx,
           configPath,
           `Field "${fieldName}": value must be a string when options.type is "string"`
         );
@@ -279,6 +385,7 @@ function validateConfigFile(
     } else if (typeValue === "boolean") {
       if (valueStr !== "true" && valueStr !== "false") {
         addError(
+          ctx,
           configPath,
           `Field "${fieldName}": value must be true or false when options.type is "boolean"`
         );
@@ -291,7 +398,14 @@ function validateConfigFile(
   return true;
 }
 
-function validateTypeScript(projectRoot: string): void {
+function validateTypeScript(
+  projectRoot: string,
+  ctx: ValidationContext
+): void {
+  if (!fs.existsSync(path.join(projectRoot, "tsconfig.json"))) {
+    return;
+  }
+
   try {
     // Try tsc --noEmit for syntax checking
     execSync("tsc --noEmit", {
@@ -309,7 +423,7 @@ function validateTypeScript(projectRoot: string): void {
     } else {
       const errorOutput =
         error.stdout?.toString() || error.stderr?.toString() || error.message;
-      addError("typescript", `TypeScript compilation error:\n${errorOutput}`);
+      addError(ctx, "typescript", `TypeScript compilation error:\n${errorOutput}`);
     }
   }
 }
@@ -335,9 +449,13 @@ function findJobReferences(
   return jobs;
 }
 
-function validateJob(jobPath: string, jobId: string): boolean {
+function validateJob(
+  jobPath: string,
+  jobId: string,
+  ctx: ValidationContext
+): boolean {
   if (!fs.existsSync(jobPath)) {
-    addError(`jobs/${jobId}/job.ts`, "job file not found");
+    addError(ctx, `jobs/${jobId}/job.ts`, "job file not found");
     return false;
   }
 
@@ -347,6 +465,7 @@ function validateJob(jobPath: string, jobId: string): boolean {
   const defaultExportRegex = /export\s+default\s+async\s+function/;
   if (!defaultExportRegex.test(content)) {
     addError(
+      ctx,
       `jobs/${jobId}/job.ts`,
       "Job must export default async function(ctx)"
     );
@@ -360,6 +479,7 @@ function validateJob(jobPath: string, jobId: string): boolean {
   );
   if (!functionSignatureMatch) {
     addError(
+      ctx,
       `jobs/${jobId}/job.ts`,
       "Job must export default async function(ctx)"
     );
@@ -372,6 +492,7 @@ function validateJob(jobPath: string, jobId: string): boolean {
     .filter((p) => p);
   if (params.length !== 1) {
     addError(
+      ctx,
       `jobs/${jobId}/job.ts`,
       "Job function must have exactly 1 parameter: (ctx). Use ctx.payload to access payload."
     );
@@ -388,6 +509,7 @@ function validateJob(jobPath: string, jobId: string): boolean {
     const regex = new RegExp(`\\b${keyword}\\b`);
     if (regex.test(content)) {
       addError(
+        ctx,
         `jobs/${jobId}/job.ts`,
         `Job contains forbidden keyword: ${keyword}`
       );
@@ -398,18 +520,35 @@ function validateJob(jobPath: string, jobId: string): boolean {
   return true;
 }
 
-function validateJobs(projectRoot: string): void {
+function validateJobs(
+  projectRoot: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
+): void {
   const jobs = scanJobs(projectRoot);
 
   for (const job of jobs) {
     const jobPath = path.join(projectRoot, "jobs", job.id, "job.ts");
-    if (validateJob(jobPath, job.id)) {
-      stats.jobs++;
+    if (validateJob(jobPath, job.id, ctx)) {
+      ctx.stats.jobs++;
+      checkCodeServiceUsage(
+        `jobs/${job.id}/job.ts`,
+        job.code,
+        config,
+        servicesConfig,
+        assetsConfig,
+        ctx
+      );
     }
   }
 }
 
-function validateServices(projectRoot: string): boolean {
+function validateServices(
+  projectRoot: string,
+  ctx: ValidationContext
+): boolean {
   try {
     const services = scanServices(projectRoot);
     if (!services) {
@@ -423,13 +562,27 @@ function validateServices(projectRoot: string): boolean {
 
       // Enabled check
       if (service.enabled !== true) {
-        addError(servicePath, "Service must have enabled: true");
+        addError(ctx, servicePath, "Service must have enabled: true");
         continue;
+      }
+
+      if (serviceName === "email") {
+        if (!["resend", "smtp"].includes(service.defaultProvider)) addError(ctx, servicePath, "Email defaultProvider must be resend or smtp");
+        for (const [providerName, provider] of Object.entries(service.providers || {}) as Array<[string, any]>) {
+          if (!["resend", "smtp"].includes(providerName)) addError(ctx, servicePath, "Email supports only resend and smtp providers");
+          for (const [envName, envConfig] of Object.entries(provider?.configByEnv || {}) as Array<[string, any]>) {
+            if (!["dev", "staging", "prod"].includes(envName)) addError(ctx, servicePath, `Invalid email environment: ${envName}`);
+            const allowed = providerName === "smtp" ? ["from", "host", "port", "secure"] : ["from"];
+            if (!envConfig || typeof envConfig !== "object" || Object.keys(envConfig).some((key) => !allowed.includes(key))) addError(ctx, servicePath, "Email provider config contains an unsupported or secret field");
+            if (typeof envConfig?.from !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envConfig.from)) addError(ctx, servicePath, "Email sender address must be valid");
+            if (providerName === "smtp" && (typeof envConfig?.host !== "string" || !envConfig.host || !Number.isInteger(envConfig.port) || envConfig.port < 1 || envConfig.port > 65535 || typeof envConfig.secure !== "boolean")) addError(ctx, servicePath, "SMTP requires host, valid port, and secure boolean");
+          }
+        }
       }
 
       // Providers check
       if (!service.providers || Object.keys(service.providers).length === 0) {
-        addError(servicePath, "Service must have at least one provider");
+        addError(ctx, servicePath, "Service must have at least one provider");
         continue;
       }
 
@@ -437,6 +590,7 @@ function validateServices(projectRoot: string): boolean {
       if (service.defaultProvider) {
         if (!service.providers[service.defaultProvider]) {
           addError(
+            ctx,
             servicePath,
             `defaultProvider "${service.defaultProvider}" not found in providers`
           );
@@ -447,7 +601,7 @@ function validateServices(projectRoot: string): boolean {
       const envPattern = /^ENV:[A-Z_][A-Z0-9_]*$/;
 
       // Check for raw secrets in config
-      const checkForSecrets = (obj: any, path: string = ""): void => {
+      const checkForSecrets = (obj: any, objPath: string = ""): void => {
         if (typeof obj === "string") {
           // Check if it looks like a secret but not ENV: format
           const secretPatterns = [
@@ -459,19 +613,20 @@ function validateServices(projectRoot: string): boolean {
           ];
           if (
             secretPatterns.some((pattern) =>
-              path.toLowerCase().includes(pattern)
+              objPath.toLowerCase().includes(pattern)
             )
           ) {
             if (!envPattern.test(obj) && obj.length > 10) {
               addWarning(
+                ctx,
                 servicePath,
-                `Potential hardcoded secret in ${path} (consider using ENV:VAR_NAME)`
+                `Potential hardcoded secret in ${objPath} (consider using ENV:VAR_NAME)`
               );
             }
           }
         } else if (typeof obj === "object" && obj !== null) {
           for (const key in obj) {
-            checkForSecrets(obj[key], path ? `${path}.${key}` : key);
+            checkForSecrets(obj[key], objPath ? `${objPath}.${key}` : key);
           }
         }
       };
@@ -497,18 +652,21 @@ function validateServices(projectRoot: string): boolean {
     if (error.message.includes("Duplicate service definition")) {
       const match = error.message.match(/Duplicate service definition: (\w+)/);
       if (match) {
-        addError(`services/${match[1]}.json`, error.message);
+        addError(ctx, `services/${match[1]}.json`, error.message);
       } else {
-        addError("services", error.message);
+        addError(ctx, "services", error.message);
       }
     } else {
-      addError("services", error.message);
+      addError(ctx, "services", error.message);
     }
     return false;
   }
 }
 
-function validateAssets(projectRoot: string): boolean {
+function validateAssets(
+  projectRoot: string,
+  ctx: ValidationContext
+): boolean {
   try {
     const assets = scanAssets(projectRoot);
     if (!assets) {
@@ -517,13 +675,17 @@ function validateAssets(projectRoot: string): boolean {
 
     // Enabled check
     if (assets.enabled !== true) {
-      addError("assets/storage.json", "Assets must have enabled: true");
+      addError(ctx, "assets/storage.json", "Assets must have enabled: true");
       return false;
     }
 
     // Providers check
     if (!assets.providers || Object.keys(assets.providers).length === 0) {
-      addError("assets/storage.json", "Assets must have at least one provider");
+      addError(
+        ctx,
+        "assets/storage.json",
+        "Assets must have at least one provider"
+      );
       return false;
     }
 
@@ -531,6 +693,7 @@ function validateAssets(projectRoot: string): boolean {
     if (assets.defaultProvider) {
       if (!assets.providers[assets.defaultProvider]) {
         addError(
+          ctx,
           "assets/storage.json",
           `defaultProvider "${assets.defaultProvider}" not found in providers`
         );
@@ -546,6 +709,7 @@ function validateAssets(projectRoot: string): boolean {
         !["internal", "s3", "custom"].includes(provider.type)
       ) {
         addError(
+          ctx,
           "assets/storage.json",
           `Provider "${providerName}" must have type: "internal" | "s3" | "custom"`
         );
@@ -555,7 +719,7 @@ function validateAssets(projectRoot: string): boolean {
 
     return true;
   } catch (error: any) {
-    addError("assets/storage.json", error.message);
+    addError(ctx, "assets/storage.json", error.message);
     return false;
   }
 }
@@ -582,11 +746,16 @@ function validateFieldRecursive(
   field: any,
   fieldPath: string,
   modelName: string,
-  depth: number = 0
+  depth: number,
+  ctx: ValidationContext
 ): boolean {
   const MAX_DEPTH = 10;
   if (depth > MAX_DEPTH) {
-    addError(fieldPath, `Field nesting depth exceeds maximum (${MAX_DEPTH})`);
+    addError(
+      ctx,
+      fieldPath,
+      `Field nesting depth exceeds maximum (${MAX_DEPTH})`
+    );
     return false;
   }
 
@@ -594,7 +763,7 @@ function validateFieldRecursive(
 
   // Validate field.name
   if (!field.name || typeof field.name !== "string") {
-    addError(fieldPath, "field.name is required and must be a string");
+    addError(ctx, fieldPath, "field.name is required and must be a string");
     isValid = false;
   }
 
@@ -610,6 +779,7 @@ function validateFieldRecursive(
   ];
   if (!field.type || !validFieldTypes.includes(field.type)) {
     addError(
+      ctx,
       fieldPath,
       `field.type is required and must be one of: ${validFieldTypes.join(", ")}`
     );
@@ -618,10 +788,10 @@ function validateFieldRecursive(
 
   // Validate rules (required, but can be empty array)
   if (!field.hasOwnProperty("rules")) {
-    addError(fieldPath, `field.rules is required (can be empty array [])`);
+    addError(ctx, fieldPath, `field.rules is required (can be empty array [])`);
     isValid = false;
   } else if (!Array.isArray(field.rules)) {
-    addError(fieldPath, "field.rules must be an array");
+    addError(ctx, fieldPath, "field.rules must be an array");
     isValid = false;
   } else {
     // Validate each rule
@@ -631,7 +801,7 @@ function validateFieldRecursive(
 
       // rule.type is REQUIRED
       if (!rule.type || typeof rule.type !== "string") {
-        addError(rulePath, "rule.type is required and must be a string");
+        addError(ctx, rulePath, "rule.type is required and must be a string");
         isValid = false;
         continue;
       }
@@ -639,6 +809,7 @@ function validateFieldRecursive(
       // Warn if unknown rule type (but don't fail - backend may support more)
       if (!KNOWN_RULE_TYPES.includes(rule.type)) {
         addWarning(
+          ctx,
           rulePath,
           `Unknown rule type "${rule.type}" (backend may support it, but it's not in known types)`
         );
@@ -649,12 +820,12 @@ function validateFieldRecursive(
         rule.errorMessage !== undefined &&
         typeof rule.errorMessage !== "string"
       ) {
-        addError(rulePath, "rule.errorMessage must be a string if provided");
+        addError(ctx, rulePath, "rule.errorMessage must be a string if provided");
         isValid = false;
       }
 
       if (rule.errorCode !== undefined && typeof rule.errorCode !== "string") {
-        addError(rulePath, "rule.errorCode must be a string if provided");
+        addError(ctx, rulePath, "rule.errorCode must be a string if provided");
         isValid = false;
       }
 
@@ -662,7 +833,7 @@ function validateFieldRecursive(
         rule.errorStatus !== undefined &&
         typeof rule.errorStatus !== "number"
       ) {
-        addError(rulePath, "rule.errorStatus must be a number if provided");
+        addError(ctx, rulePath, "rule.errorStatus must be a number if provided");
         isValid = false;
       }
 
@@ -680,6 +851,7 @@ function validateFieldRecursive(
           typeof rule.value !== "number"
         ) {
           addError(
+            ctx,
             rulePath,
             `rule.value must be a number for rule type '${rule.type}'`
           );
@@ -691,6 +863,7 @@ function validateFieldRecursive(
           (!Array.isArray(rule.value) || rule.value.length === 0)
         ) {
           addError(
+            ctx,
             rulePath,
             "rule.value must be a non-empty array for rule type 'enum'"
           );
@@ -699,6 +872,7 @@ function validateFieldRecursive(
 
         if (rule.type === "pattern" && typeof rule.value !== "string") {
           addError(
+            ctx,
             rulePath,
             "rule.value must be a string (regex pattern) for rule type 'pattern'"
           );
@@ -713,18 +887,21 @@ function validateFieldRecursive(
     const fieldType = field.type;
     if (fieldType === "string" && typeof field.default !== "string") {
       addError(
+        ctx,
         fieldPath,
         "field.default must be a string when field.type is 'string'"
       );
       isValid = false;
     } else if (fieldType === "number" && typeof field.default !== "number") {
       addError(
+        ctx,
         fieldPath,
         "field.default must be a number when field.type is 'number'"
       );
       isValid = false;
     } else if (fieldType === "boolean" && typeof field.default !== "boolean") {
       addError(
+        ctx,
         fieldPath,
         "field.default must be a boolean when field.type is 'boolean'"
       );
@@ -737,6 +914,7 @@ function validateFieldRecursive(
         !(field.default instanceof Date)
       ) {
         addError(
+          ctx,
           fieldPath,
           "field.default for date type must be a string (ISO date), number (timestamp), or Date object"
         );
@@ -744,18 +922,21 @@ function validateFieldRecursive(
       }
     } else if (fieldType === "array" && !Array.isArray(field.default)) {
       addError(
+        ctx,
         fieldPath,
         "field.default must be an array when field.type is 'array'"
       );
       isValid = false;
     } else if (fieldType === "object" && typeof field.default !== "object") {
       addError(
+        ctx,
         fieldPath,
         "field.default must be an object when field.type is 'object'"
       );
       isValid = false;
     } else if (fieldType === "objectId" && typeof field.default !== "string") {
       addError(
+        ctx,
         fieldPath,
         "field.default must be a string (ObjectId) when field.type is 'objectId'"
       );
@@ -766,7 +947,11 @@ function validateFieldRecursive(
   // Validate transformations (optional)
   if (field.transformations !== undefined) {
     if (!Array.isArray(field.transformations)) {
-      addError(fieldPath, "field.transformations must be an array if provided");
+      addError(
+        ctx,
+        fieldPath,
+        "field.transformations must be an array if provided"
+      );
       isValid = false;
     } else {
       for (let k = 0; k < field.transformations.length; k++) {
@@ -777,6 +962,7 @@ function validateFieldRecursive(
           // Legacy format: string (e.g., "trim")
           if (!["trim", "lowercase", "uppercase"].includes(transformation)) {
             addError(
+              ctx,
               transPath,
               `transformation must be one of: trim, lowercase, uppercase`
             );
@@ -791,6 +977,7 @@ function validateFieldRecursive(
             !["trim", "lowercase", "uppercase"].includes(transformation.type)
           ) {
             addError(
+              ctx,
               transPath,
               `transformation.type must be one of: trim, lowercase, uppercase`
             );
@@ -801,6 +988,7 @@ function validateFieldRecursive(
             transformation.apply !== "afterValidation"
           ) {
             addError(
+              ctx,
               transPath,
               `transformation.apply must be either "beforeValidation" or "afterValidation"`
             );
@@ -808,6 +996,7 @@ function validateFieldRecursive(
           }
         } else {
           addError(
+            ctx,
             transPath,
             "transformation must be a string or object with type and apply"
           );
@@ -821,6 +1010,7 @@ function validateFieldRecursive(
   if (field.appliesTo !== undefined) {
     if (field.appliesTo !== "all" && field.appliesTo !== "new") {
       addError(
+        ctx,
         fieldPath,
         "field.appliesTo must be either 'all' or 'new' if provided"
       );
@@ -835,6 +1025,7 @@ function validateFieldRecursive(
       field.uniqueConstraint === null
     ) {
       addError(
+        ctx,
         fieldPath,
         "field.uniqueConstraint must be an object if provided"
       );
@@ -845,12 +1036,14 @@ function validateFieldRecursive(
         !Array.isArray(field.uniqueConstraint.fields)
       ) {
         addError(
+          ctx,
           fieldPath,
           "field.uniqueConstraint.fields is required and must be an array"
         );
         isValid = false;
       } else if (field.uniqueConstraint.fields.length === 0) {
         addError(
+          ctx,
           fieldPath,
           "field.uniqueConstraint.fields must contain at least one field name"
         );
@@ -862,6 +1055,7 @@ function validateFieldRecursive(
         !Array.isArray(field.uniqueConstraint.scopeFields)
       ) {
         addError(
+          ctx,
           fieldPath,
           "field.uniqueConstraint.scopeFields must be an array if provided"
         );
@@ -873,7 +1067,7 @@ function validateFieldRecursive(
   // Validate ref (optional, for objectId)
   if (field.ref !== undefined) {
     if (typeof field.ref !== "string") {
-      addError(fieldPath, "field.ref must be a string if provided");
+      addError(ctx, fieldPath, "field.ref must be a string if provided");
       isValid = false;
     }
   }
@@ -881,7 +1075,15 @@ function validateFieldRecursive(
   // Recursive validation for nested structures
   if (field.type === "array" && field.items) {
     const itemsPath = `${fieldPath}.items`;
-    if (!validateFieldRecursive(field.items, itemsPath, modelName, depth + 1)) {
+    if (
+      !validateFieldRecursive(
+        field.items,
+        itemsPath,
+        modelName,
+        depth + 1,
+        ctx
+      )
+    ) {
       isValid = false;
     }
   }
@@ -889,6 +1091,7 @@ function validateFieldRecursive(
   if (field.type === "object" && field.schema) {
     if (!Array.isArray(field.schema)) {
       addError(
+        ctx,
         fieldPath,
         "field.schema must be an array when field.type is 'object'"
       );
@@ -898,7 +1101,13 @@ function validateFieldRecursive(
         const nestedField = field.schema[k];
         const nestedPath = `${fieldPath}.schema[${k}]`;
         if (
-          !validateFieldRecursive(nestedField, nestedPath, modelName, depth + 1)
+          !validateFieldRecursive(
+            nestedField,
+            nestedPath,
+            modelName,
+            depth + 1,
+            ctx
+          )
         ) {
           isValid = false;
         }
@@ -912,11 +1121,13 @@ function validateFieldRecursive(
 function validateModel(
   modelPath: string,
   modelName: string,
-  schema: any
+  schema: any,
+  ctx: ValidationContext
 ): boolean {
   // Validate modelName
   if (!schema.modelName || typeof schema.modelName !== "string") {
     addError(
+      ctx,
       `models/${modelName}/model.json`,
       "modelName is required and must be a string"
     );
@@ -927,6 +1138,7 @@ function validateModel(
   const modelNameTrimmed = schema.modelName.trim();
   if (!/^[A-Z][a-zA-Z0-9]*$/.test(modelNameTrimmed)) {
     addError(
+      ctx,
       `models/${modelName}/model.json`,
       "modelName must start with uppercase letter and contain only alphanumeric characters"
     );
@@ -936,6 +1148,7 @@ function validateModel(
   // Validate that directory name (lowercase) matches modelName (lowercase)
   if (modelName.toLowerCase() !== schema.modelName.toLowerCase()) {
     addError(
+      ctx,
       `models/${modelName}/model.json`,
       `modelName mismatch: directory name "${modelName}" (lowercase) must match schema.modelName "${schema.modelName}" (lowercase)`
     );
@@ -945,6 +1158,7 @@ function validateModel(
   // Validate fields (required, must be array)
   if (!schema.fields || !Array.isArray(schema.fields)) {
     addError(
+      ctx,
       `models/${modelName}/model.json`,
       "fields is required and must be an array"
     );
@@ -954,6 +1168,7 @@ function validateModel(
   // Validate at least one field
   if (schema.fields.length === 0) {
     addError(
+      ctx,
       `models/${modelName}/model.json`,
       "fields array must contain at least one field"
     );
@@ -967,7 +1182,7 @@ function validateModel(
     const fieldPath = `models/${modelName}/model.json (field[${i}] "${
       field.name || "?"
     }")`;
-    if (!validateFieldRecursive(field, fieldPath, modelName, 0)) {
+    if (!validateFieldRecursive(field, fieldPath, modelName, 0, ctx)) {
       isValid = false;
     }
   }
@@ -980,6 +1195,7 @@ function validateModel(
   if (schema.indexes !== undefined) {
     if (!Array.isArray(schema.indexes)) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "indexes must be an array if provided"
       );
@@ -991,12 +1207,17 @@ function validateModel(
       const indexPath = `models/${modelName}/model.json (indexes[${i}])`;
 
       if (!index.fields || !Array.isArray(index.fields)) {
-        addError(indexPath, "index.fields is required and must be an array");
+        addError(
+          ctx,
+          indexPath,
+          "index.fields is required and must be an array"
+        );
         return false;
       }
 
       if (index.fields.length === 0) {
         addError(
+          ctx,
           indexPath,
           "index.fields must contain at least one field name"
         );
@@ -1004,12 +1225,12 @@ function validateModel(
       }
 
       if (index.unique !== undefined && typeof index.unique !== "boolean") {
-        addError(indexPath, "index.unique must be a boolean if provided");
+        addError(ctx, indexPath, "index.unique must be a boolean if provided");
         return false;
       }
 
       if (index.name !== undefined && typeof index.name !== "string") {
-        addError(indexPath, "index.name must be a string if provided");
+        addError(ctx, indexPath, "index.name must be a string if provided");
         return false;
       }
     }
@@ -1019,6 +1240,7 @@ function validateModel(
   if (schema.uniqueConstraints !== undefined) {
     if (!Array.isArray(schema.uniqueConstraints)) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "uniqueConstraints must be an array if provided"
       );
@@ -1031,6 +1253,7 @@ function validateModel(
 
       if (!constraint.fields || !Array.isArray(constraint.fields)) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.fields is required and must be an array"
         );
@@ -1039,6 +1262,7 @@ function validateModel(
 
       if (constraint.fields.length === 0) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.fields must contain at least one field name"
         );
@@ -1050,6 +1274,7 @@ function validateModel(
         !Array.isArray(constraint.scopeFields)
       ) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.scopeFields must be an array if provided"
         );
@@ -1061,6 +1286,7 @@ function validateModel(
         typeof constraint.message !== "string"
       ) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.message must be a string if provided"
         );
@@ -1072,6 +1298,7 @@ function validateModel(
         typeof constraint.code !== "string"
       ) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.code must be a string if provided"
         );
@@ -1085,6 +1312,7 @@ function validateModel(
           constraint.status > 599)
       ) {
         addError(
+          ctx,
           constraintPath,
           "uniqueConstraint.status must be a valid HTTP status code (100-599) if provided"
         );
@@ -1097,6 +1325,7 @@ function validateModel(
   if (schema.options !== undefined) {
     if (typeof schema.options !== "object" || schema.options === null) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "options must be an object if provided"
       );
@@ -1108,6 +1337,7 @@ function validateModel(
       typeof schema.options.timestamps !== "boolean"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "options.timestamps must be a boolean if provided"
       );
@@ -1119,6 +1349,7 @@ function validateModel(
       typeof schema.options.softDelete !== "boolean"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "options.softDelete must be a boolean if provided"
       );
@@ -1130,6 +1361,7 @@ function validateModel(
       typeof schema.options.strict !== "boolean"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "options.strict must be a boolean if provided"
       );
@@ -1141,6 +1373,7 @@ function validateModel(
   if (schema.hooks !== undefined) {
     if (typeof schema.hooks !== "object" || schema.hooks === null) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "hooks must be an object if provided"
       );
@@ -1152,6 +1385,7 @@ function validateModel(
       typeof schema.hooks.beforeCreate !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "hooks.beforeCreate must be a string (action ID) if provided"
       );
@@ -1163,6 +1397,7 @@ function validateModel(
       typeof schema.hooks.beforeUpdate !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "hooks.beforeUpdate must be a string (action ID) if provided"
       );
@@ -1174,6 +1409,7 @@ function validateModel(
       typeof schema.hooks.beforeDelete !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "hooks.beforeDelete must be a string (action ID) if provided"
       );
@@ -1185,6 +1421,7 @@ function validateModel(
   if (schema.metadata !== undefined) {
     if (typeof schema.metadata !== "object" || schema.metadata === null) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "metadata must be an object if provided"
       );
@@ -1196,6 +1433,7 @@ function validateModel(
       typeof schema.metadata.description !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "metadata.description must be a string if provided"
       );
@@ -1207,6 +1445,7 @@ function validateModel(
       typeof schema.metadata.icon !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "metadata.icon must be a string if provided"
       );
@@ -1218,6 +1457,7 @@ function validateModel(
       typeof schema.metadata.color !== "string"
     ) {
       addError(
+        ctx,
         `models/${modelName}/model.json`,
         "metadata.color must be a string if provided"
       );
@@ -1228,7 +1468,7 @@ function validateModel(
   return true;
 }
 
-function validateModels(projectRoot: string): void {
+function validateModels(projectRoot: string, ctx: ValidationContext): void {
   try {
     const models = scanModels(projectRoot);
 
@@ -1237,6 +1477,7 @@ function validateModels(projectRoot: string): void {
     for (const model of models) {
       if (modelNames.has(model.modelName)) {
         addError(
+          ctx,
           `models/${model.modelName}/model.json`,
           `Duplicate modelName: "${model.modelName}"`
         );
@@ -1251,6 +1492,7 @@ function validateModels(projectRoot: string): void {
 
       if (!fs.existsSync(modelPath)) {
         addError(
+          ctx,
           model.filePath,
           "model.json file not found (scanned but file missing)"
         );
@@ -1261,27 +1503,118 @@ function validateModels(projectRoot: string): void {
         const content = fs.readFileSync(modelPath, "utf-8");
         const schema = JSON.parse(content);
 
-        const isValid = validateModel(modelPath, model.modelName, schema);
+        const isValid = validateModel(modelPath, model.modelName, schema, ctx);
         if (isValid) {
-          stats.models++;
+          ctx.stats.models++;
         }
       } catch (error: any) {
         if (error instanceof SyntaxError) {
-          addError(model.filePath, `JSON parse error: ${error.message}`);
+          addError(ctx, model.filePath, `JSON parse error: ${error.message}`);
         } else {
-          addError(model.filePath, `Failed to read file: ${error.message}`);
+          addError(ctx, model.filePath, `Failed to read file: ${error.message}`);
         }
       }
     }
   } catch (error: any) {
-    addError("models", error.message);
+    addError(ctx, "models", error.message);
+  }
+}
+
+function isServiceOrProviderEnabled(
+  name: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null
+): boolean {
+  if ((servicesConfig as any)?.[name]?.enabled === true) {
+    return true;
+  }
+  if (config.services?.[name]?.enabled === true) {
+    return true;
+  }
+  if (servicesConfig) {
+    for (const svcKey of Object.keys(servicesConfig)) {
+      const svcObj = (servicesConfig as any)[svcKey];
+      if (
+        svcObj?.enabled === true &&
+        svcObj.providers &&
+        Object.prototype.hasOwnProperty.call(svcObj.providers, name)
+      ) {
+        const provider = svcObj.providers[name];
+        if (provider && provider.enabled !== false) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function checkCodeServiceUsage(
+  fileLabel: string,
+  code: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
+): void {
+  const checkedServices = new Set<string>();
+  const servicePropRegex = /\bservices\.(tts|llm|image|pdf|csv|json|video|email)\b/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = servicePropRegex.exec(code)) !== null) {
+    const svc = match[1];
+    if (checkedServices.has(svc)) continue;
+    checkedServices.add(svc);
+
+    const isEnabled =
+      (servicesConfig as any)?.[svc]?.enabled === true ||
+      config.services?.[svc]?.enabled === true;
+    if (!isEnabled) {
+      addError(
+        ctx,
+        fileLabel,
+        `uses services.${svc} but ${svc} service is not enabled in config`
+      );
+    }
+  }
+
+  const checkedDynamicServices = new Set<string>();
+  const serviceGetRegex = /\bservices\.get\(\s*['"]([^'"]+)['"]\s*\)/g;
+  while ((match = serviceGetRegex.exec(code)) !== null) {
+    const targetName = match[1];
+    if (checkedDynamicServices.has(targetName)) continue;
+    checkedDynamicServices.add(targetName);
+
+    if (!isServiceOrProviderEnabled(targetName, config, servicesConfig)) {
+      addError(
+        ctx,
+        fileLabel,
+        `uses services.get('${targetName}') but "${targetName}" service/provider is not enabled in config`
+      );
+    }
+  }
+
+  const assetsMatch = code.match(/\bassets\.(create|get|getUrl|getMetadata|list)\b/);
+  if (assetsMatch) {
+    const assetsEnabled =
+      assetsConfig?.enabled === true || config.assets?.enabled === true;
+    if (!assetsEnabled) {
+      addError(
+        ctx,
+        fileLabel,
+        `uses assets.${assetsMatch[1]} but assets service is not enabled in config`
+      );
+    }
   }
 }
 
 function checkServiceUsage(
   actionPath: string,
   routeJsonPath: string,
-  config: Config
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
 ): void {
   const fullPath = path.resolve(path.dirname(routeJsonPath), actionPath);
   if (!fs.existsSync(fullPath)) {
@@ -1289,26 +1622,14 @@ function checkServiceUsage(
   }
 
   const content = fs.readFileSync(fullPath, "utf-8");
-
-  // Check for services.tts usage
-  if (content.includes("services.tts")) {
-    if (!config.services?.tts?.enabled) {
-      addError(
-        actionPath,
-        "uses services.tts but tts service is not enabled in config"
-      );
-    }
-  }
-
-  // Check for assets.create usage
-  if (content.includes("assets.create")) {
-    if (!config.assets?.enabled) {
-      addError(
-        actionPath,
-        "uses assets.create but assets service is not enabled in config"
-      );
-    }
-  }
+  checkCodeServiceUsage(
+    actionPath,
+    content,
+    config,
+    servicesConfig,
+    assetsConfig,
+    ctx
+  );
 }
 
 function collectRouteJsonFiles(dir: string): string[] {
@@ -1327,7 +1648,13 @@ function collectRouteJsonFiles(dir: string): string[] {
   return files;
 }
 
-function validateRoutes(projectRoot: string, config: Config): void {
+function validateRoutes(
+  projectRoot: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
+): void {
   const routesDir = path.join(projectRoot, "routes");
 
   if (!fs.existsSync(routesDir)) {
@@ -1337,71 +1664,609 @@ function validateRoutes(projectRoot: string, config: Config): void {
   const routeJsonPaths = collectRouteJsonFiles(routesDir);
 
   for (const routeJsonPath of routeJsonPaths) {
-    const routeJson = validateRouteJson(routeJsonPath);
+    const routeJson = validateRouteJson(routeJsonPath, ctx);
 
     if (!routeJson) {
       continue;
     }
 
-    stats.routes++;
+    ctx.stats.routes++;
+
+    // If route points to a flow, validate flow reference
+    if (routeJson.flow) {
+      const flowPath = path.join(projectRoot, "flows", routeJson.flow, "flow.json");
+      if (!fs.existsSync(flowPath)) {
+        addError(
+          ctx,
+          routeJsonPath,
+          `referenced flow "${routeJson.flow}" not found at flows/${routeJson.flow}/flow.json`
+        );
+      }
+      continue;
+    }
 
     // Validate action file (resolve relative to route.json location)
-    const actionRelativePath = routeJson.action;
-    const actionValid = validateActionFile(actionRelativePath, routeJsonPath);
+    const actionRelativePath = routeJson.action!;
+    const actionValid = validateActionFile(
+      actionRelativePath,
+      routeJsonPath,
+      ctx
+    );
 
     if (actionValid) {
-      stats.actions++;
+      ctx.stats.actions++;
 
       // Validate config.ts if it exists (optional, but must be valid if present)
-      validateConfigFile(actionRelativePath, routeJsonPath);
+      validateConfigFile(actionRelativePath, routeJsonPath, ctx);
 
       // Job references are now validated separately via validateJobs()
 
       // Check service/asset usage
-      checkServiceUsage(actionRelativePath, routeJsonPath, config);
+      checkServiceUsage(
+        actionRelativePath,
+        routeJsonPath,
+        config,
+        servicesConfig,
+        assetsConfig,
+        ctx
+      );
     }
   }
+}
+
+const VALID_FLOW_NODE_TYPES = new Set([
+  "trigger",
+  "action",
+  "if",
+  "switch",
+  "loop",
+  "parallel",
+  "retry",
+  "delay",
+  "subflow",
+  "human",
+]);
+
+const FLOW_ACTION_FORBIDDEN_PATTERNS = [
+  "require(",
+  "import(",
+  "process.",
+  "global.",
+  "__dirname",
+  "__filename",
+  "eval(",
+  "Function(",
+  "child_process",
+  "fs.",
+];
+
+const FLOW_ACTION_HTTP_PATTERNS = [
+  /\(\s*req\s*,\s*res\s*\)/,
+  /\(\s*req\s*:\s*\w+\s*,\s*res\s*:\s*\w+\s*\)/,
+];
+
+const FLOW_ACTION_PURE_FUNCTION_PATTERNS = [
+  /^\s*(async\s+)?\(\s*ctx\s*,\s*input\s*\)\s*=>/,
+  /^\s*(async\s+)?function\s+\w*\s*\(\s*ctx\s*,\s*input\s*\)/,
+  /^\s*(async\s+)?function\s+\w*\s*\(\s*ctx\s*:\s*FlowCtx\s*,\s*input\s*:\s*any\s*\)/,
+  /module\.exports\s*=\s*(async\s+)?\(\s*ctx\s*,\s*input\s*\)/,
+  /module\.exports\s*=\s*(async\s+)?function\s*\(\s*ctx\s*,\s*input\s*\)/,
+  /export\s+default\s+(async\s+)?\(\s*ctx\s*,\s*input\s*\)/,
+  /export\s+default\s+(async\s+)?function\s*\(\s*ctx\s*,\s*input\s*\)/,
+];
+
+function isPlainObject(val: unknown): val is Record<string, any> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+function validateFlowActionCode(
+  code: unknown,
+  nodeLabel: string,
+  ctx: ValidationContext
+): boolean {
+  if (typeof code !== "string" || code.trim() === "") {
+    addError(ctx, nodeLabel, "action node missing non-empty code");
+    return false;
+  }
+
+  const trimmed = code.trim();
+
+  for (const pattern of FLOW_ACTION_FORBIDDEN_PATTERNS) {
+    if (trimmed.includes(pattern)) {
+      addError(
+        ctx,
+        nodeLabel,
+        `action code contains forbidden pattern: ${pattern}`
+      );
+      return false;
+    }
+  }
+
+  for (const httpPattern of FLOW_ACTION_HTTP_PATTERNS) {
+    if (httpPattern.test(trimmed)) {
+      addError(
+        ctx,
+        nodeLabel,
+        "FlowAction code must use (ctx, input) signature, not (req, res)"
+      );
+      return false;
+    }
+  }
+
+  const hasPureFunction = FLOW_ACTION_PURE_FUNCTION_PATTERNS.some((pattern) =>
+    pattern.test(trimmed)
+  );
+  const hasCtxAndInput = trimmed.includes("ctx") && trimmed.includes("input");
+  if (!hasPureFunction && !hasCtxAndInput) {
+    addError(
+      ctx,
+      nodeLabel,
+      "action code must contain a function with (ctx, input) parameters"
+    );
+    return false;
+  }
+
+  return true;
+}
+
+function validateFlowGraph(
+  nodes: Record<string, any>,
+  contextLabel: string,
+  knownFlowIds: Set<string>,
+  projectRoot: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
+): void {
+  const seenNodeNames = new Set<string>();
+
+  const validateNextRef = (
+    nextRef: any,
+    edgeLabel: string,
+    nodeLabel: string
+  ) => {
+    if (
+      !isPlainObject(nextRef) ||
+      typeof nextRef.nodeId !== "string" ||
+      nextRef.nodeId.trim() === ""
+    ) {
+      addError(
+        ctx,
+        nodeLabel,
+        `${edgeLabel} must be an object with a non-empty nodeId`
+      );
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(nodes, nextRef.nodeId)) {
+      addError(
+        ctx,
+        nodeLabel,
+        `${edgeLabel} references missing nodeId "${nextRef.nodeId}"`
+      );
+    }
+  };
+
+  const validateSubgraph = (
+    subgraph: unknown,
+    subgraphLabel: string
+  ) => {
+    if (!isPlainObject(subgraph)) {
+      addError(ctx, subgraphLabel, "subgraph must be an object with entry and nodes");
+      return;
+    }
+    if (typeof subgraph.entry !== "string" || subgraph.entry.trim() === "") {
+      addError(ctx, subgraphLabel, "subgraph missing non-empty entry node id");
+      return;
+    }
+    if (!isPlainObject(subgraph.nodes)) {
+      addError(ctx, subgraphLabel, "subgraph missing nodes object");
+      return;
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(subgraph.nodes, subgraph.entry)
+    ) {
+      addError(
+        ctx,
+        subgraphLabel,
+        `subgraph entry node "${subgraph.entry}" not found in nodes`
+      );
+    }
+    validateFlowGraph(
+      subgraph.nodes,
+      subgraphLabel,
+      knownFlowIds,
+      projectRoot,
+      config,
+      servicesConfig,
+      assetsConfig,
+      ctx
+    );
+  };
+
+  for (const [nodeId, node] of Object.entries(nodes)) {
+    const nodeLabel = `${contextLabel} (node "${nodeId}")`;
+
+    if (!isPlainObject(node)) {
+      addError(ctx, nodeLabel, "node must be an object");
+      continue;
+    }
+
+    if (typeof node.id !== "string" || node.id !== nodeId) {
+      addError(
+        ctx,
+        nodeLabel,
+        `node.id "${node.id}" must match node key "${nodeId}"`
+      );
+    }
+
+    if (
+      typeof node.type !== "string" ||
+      !VALID_FLOW_NODE_TYPES.has(node.type)
+    ) {
+      addError(
+        ctx,
+        nodeLabel,
+        `invalid node.type "${node.type}". Must be one of: ${Array.from(
+          VALID_FLOW_NODE_TYPES
+        ).join(", ")}`
+      );
+    }
+
+    if (
+      typeof node.nodeName !== "string" ||
+      !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(node.nodeName)
+    ) {
+      addError(
+        ctx,
+        nodeLabel,
+        `invalid node.nodeName "${node.nodeName}". Must match /^[a-zA-Z][a-zA-Z0-9_]*$/`
+      );
+    } else if (seenNodeNames.has(node.nodeName)) {
+      addError(
+        ctx,
+        nodeLabel,
+        `duplicate node.nodeName "${node.nodeName}"`
+      );
+    } else {
+      seenNodeNames.add(node.nodeName);
+    }
+
+    if (node.next !== undefined) {
+      if (Array.isArray(node.next)) {
+        node.next.forEach((ref: any, idx: number) => {
+          validateNextRef(ref, `next[${idx}]`, nodeLabel);
+        });
+      } else {
+        validateNextRef(node.next, "next", nodeLabel);
+      }
+    }
+
+    switch (node.type) {
+      case "action": {
+        if (validateFlowActionCode(node.code, nodeLabel, ctx)) {
+          checkCodeServiceUsage(
+            nodeLabel,
+            node.code,
+            config,
+            servicesConfig,
+            assetsConfig,
+            ctx
+          );
+        }
+        break;
+      }
+      case "if": {
+        if (
+          typeof node.condition !== "string" ||
+          node.condition.trim() === ""
+        ) {
+          addError(ctx, nodeLabel, "if node missing non-empty condition");
+        }
+        validateNextRef(node.then, "if.then", nodeLabel);
+        if (node.else !== undefined) {
+          validateNextRef(node.else, "if.else", nodeLabel);
+        }
+        break;
+      }
+      case "switch": {
+        if (
+          typeof node.expression !== "string" ||
+          node.expression.trim() === ""
+        ) {
+          addError(ctx, nodeLabel, "switch node missing non-empty expression");
+        }
+        if (!Array.isArray(node.cases) || node.cases.length === 0) {
+          addError(
+            ctx,
+            nodeLabel,
+            "switch node must have non-empty cases array"
+          );
+        } else {
+          node.cases.forEach((switchCase: any, idx: number) => {
+            validateNextRef(
+              switchCase?.next,
+              `switch.cases[${idx}].next`,
+              nodeLabel
+            );
+          });
+        }
+        if (node.default !== undefined) {
+          validateNextRef(node.default, "switch.default", nodeLabel);
+        }
+        break;
+      }
+      case "loop": {
+        if (typeof node.over !== "string" || node.over.trim() === "") {
+          addError(ctx, nodeLabel, "loop node missing non-empty over");
+        }
+        validateSubgraph(node.body, `${nodeLabel}.body`);
+        break;
+      }
+      case "retry": {
+        if (
+          typeof node.attempts !== "number" ||
+          !Number.isFinite(node.attempts) ||
+          node.attempts <= 0
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            "retry node attempts must be a number greater than 0"
+          );
+        }
+        if (
+          typeof node.delayMs !== "number" ||
+          !Number.isFinite(node.delayMs) ||
+          node.delayMs < 0
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            "retry node delayMs must be a non-negative number"
+          );
+        }
+        validateSubgraph(node.body, `${nodeLabel}.body`);
+        break;
+      }
+      case "parallel": {
+        if (
+          !isPlainObject(node.branches) ||
+          Object.keys(node.branches).length === 0
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            "parallel node must have non-empty branches object"
+          );
+        } else {
+          for (const [branchName, branchGraph] of Object.entries(
+            node.branches
+          )) {
+            validateSubgraph(
+              branchGraph,
+              `${nodeLabel}.branches.${branchName}`
+            );
+          }
+        }
+        break;
+      }
+      case "delay": {
+        if (
+          typeof node.delayMs !== "number" ||
+          !Number.isFinite(node.delayMs) ||
+          node.delayMs < 0
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            "delay node delayMs must be a non-negative number"
+          );
+        }
+        break;
+      }
+      case "subflow": {
+        if (typeof node.flowId !== "string" || node.flowId.trim() === "") {
+          addError(ctx, nodeLabel, "subflow node missing non-empty flowId");
+        } else if (
+          !knownFlowIds.has(node.flowId) &&
+          !fs.existsSync(
+            path.join(projectRoot, "flows", node.flowId, "flow.json")
+          )
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            `subflow node references unknown flowId "${node.flowId}"`
+          );
+        }
+        if (
+          node.ctxPolicy !== undefined &&
+          !["inherit", "clone", "subset"].includes(node.ctxPolicy)
+        ) {
+          addError(
+            ctx,
+            nodeLabel,
+            `subflow node ctxPolicy "${node.ctxPolicy}" must be one of: inherit, clone, subset`
+          );
+        }
+        break;
+      }
+      case "human": {
+        if (
+          typeof node.assignee !== "string" ||
+          node.assignee.trim() === ""
+        ) {
+          addError(ctx, nodeLabel, "human node missing non-empty assignee");
+        }
+        if (typeof node.varName !== "string" || node.varName.trim() === "") {
+          addError(ctx, nodeLabel, "human node missing non-empty varName");
+        }
+        if (node.onTimeout !== undefined) {
+          if (
+            typeof node.onTimeout !== "string" ||
+            !Object.prototype.hasOwnProperty.call(nodes, node.onTimeout)
+          ) {
+            addError(
+              ctx,
+              nodeLabel,
+              `human.onTimeout references missing nodeId "${node.onTimeout}"`
+            );
+          }
+        }
+        break;
+      }
+      case "trigger":
+      default:
+        break;
+    }
+  }
+}
+
+function validateFlows(
+  projectRoot: string,
+  config: Config,
+  servicesConfig: ServicesConfig | null,
+  assetsConfig: AssetsConfig | null,
+  ctx: ValidationContext
+): void {
+  const scanResult = scanFlowsDetailed(projectRoot);
+
+  for (const warning of scanResult.warnings) {
+    addWarning(ctx, warning.path, warning.message);
+  }
+  for (const error of scanResult.errors) {
+    addError(ctx, error.path, error.message);
+  }
+
+  const knownFlowIds = new Set(scanResult.flows.map((f) => f.id));
+
+  for (const flowDef of scanResult.flows) {
+    const errorsBefore = ctx.errors.length;
+
+    if (!isPlainObject(flowDef.flow)) {
+      addError(ctx, flowDef.filePath, "invalid flow.json format");
+      continue;
+    }
+    if (
+      typeof flowDef.flow.entry !== "string" ||
+      flowDef.flow.entry.trim() === ""
+    ) {
+      addError(ctx, flowDef.filePath, "flow.json missing entry node id");
+      continue;
+    }
+    if (!isPlainObject(flowDef.flow.nodes)) {
+      addError(ctx, flowDef.filePath, "flow.json missing nodes object");
+      continue;
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(
+        flowDef.flow.nodes,
+        flowDef.flow.entry
+      )
+    ) {
+      addError(
+        ctx,
+        flowDef.filePath,
+        `entry node "${flowDef.flow.entry}" not found in nodes`
+      );
+      continue;
+    }
+
+    validateFlowGraph(
+      flowDef.flow.nodes,
+      flowDef.filePath,
+      knownFlowIds,
+      projectRoot,
+      config,
+      servicesConfig,
+      assetsConfig,
+      ctx
+    );
+
+    if (ctx.errors.length === errorsBefore) {
+      ctx.stats.flows++;
+    }
+  }
+}
+
+export function validateProject(
+  projectRoot: string = process.cwd(),
+  options?: ValidateOptions
+): ValidationResult {
+  const ctx = createValidationContext();
+  const configPath = path.join(projectRoot, "bestudio.config.json");
+
+  // 1. Validate config
+  const config = validateConfig(configPath, ctx);
+  if (!config) {
+    return {
+      valid: false,
+      errors: ctx.errors,
+      warnings: ctx.warnings,
+      stats: ctx.stats,
+    };
+  }
+
+  let servicesConfig: ServicesConfig | null = null;
+  try {
+    servicesConfig = scanServices(projectRoot);
+  } catch {
+    // Handled by validateServices
+  }
+
+  let assetsConfig: AssetsConfig | null = null;
+  try {
+    assetsConfig = scanAssets(projectRoot);
+  } catch {
+    // Handled by validateAssets
+  }
+
+  // 2. Validate routes and actions
+  validateRoutes(projectRoot, config, servicesConfig, assetsConfig, ctx);
+
+  // 3. Validate jobs
+  validateJobs(projectRoot, config, servicesConfig, assetsConfig, ctx);
+
+  // 4. Validate services
+  validateServices(projectRoot, ctx);
+
+  // 5. Validate assets
+  validateAssets(projectRoot, ctx);
+
+  // 6. Validate models
+  validateModels(projectRoot, ctx);
+
+  // 7. Validate flows
+  validateFlows(projectRoot, config, servicesConfig, assetsConfig, ctx);
+
+  // 8. TypeScript validation (light check - warning if tsc not available)
+  if (!options?.skipTypeScript) {
+    validateTypeScript(projectRoot, ctx);
+  }
+
+  return {
+    valid: ctx.errors.length === 0,
+    errors: ctx.errors,
+    warnings: ctx.warnings,
+    stats: ctx.stats,
+  };
 }
 
 export const validateCommand = new Command("validate")
   .description("Validate BE Studio project structure")
   .action(() => {
     const projectRoot = process.cwd();
-    const configPath = path.join(projectRoot, "bestudio.config.json");
-
     console.log("🔍 Validating BE Studio project...\n");
-
-    // 1. Validate config
-    const config = validateConfig(configPath);
-    if (!config) {
-      printResults();
-      process.exit(1);
+    const result = validateProject(projectRoot);
+    for (const info of getProjectSkillVersionInfo(projectRoot)) {
+      console.log(`ℹ ${info}`);
     }
-
-    // 2. Validate routes and actions
-    validateRoutes(projectRoot, config);
-
-    // 3. Validate jobs
-    validateJobs(projectRoot);
-
-    // 4. Validate services
-    validateServices(projectRoot);
-
-    // 5. Validate assets
-    validateAssets(projectRoot);
-
-    // 6. Validate models
-    validateModels(projectRoot);
-
-    // 7. TypeScript validation (light check - warning if tsc not available)
-    validateTypeScript(projectRoot);
-
-    // 8. Print results
-    printResults();
+    printResults(projectRoot, result);
   });
 
-function printResults() {
-  const projectRoot = process.cwd();
+function printResults(projectRoot: string, result: ValidationResult) {
+  const { warnings, errors, stats } = result;
 
   // Print warnings first
   if (warnings.length > 0) {
@@ -1422,6 +2287,7 @@ function printResults() {
     console.log(`✔ Actions resolved: ${stats.actions}`);
     console.log(`✔ Jobs validated: ${stats.jobs}`);
     console.log(`✔ Models validated: ${stats.models}`);
+    console.log(`✔ Flows validated: ${stats.flows}`);
 
     // Canonical format check
     if (routesCanonical && jobsCanonical && modelsCanonical) {

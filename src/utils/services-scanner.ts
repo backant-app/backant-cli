@@ -80,6 +80,19 @@ export interface ServicesConfig {
       };
     };
   };
+  llm?: {
+    enabled: boolean;
+    defaultProvider?: string;
+    providers: {
+      [providerName: string]: {
+        configByEnv?: {
+          dev?: Record<string, unknown>;
+          staging?: Record<string, unknown>;
+          prod?: Record<string, unknown>;
+        };
+      };
+    };
+  };
   email?: {
     enabled: boolean;
     defaultProvider?: "resend" | "smtp";
@@ -119,7 +132,7 @@ export function scanServices(projectRoot: string): ServicesConfig | null {
       const config = JSON.parse(content);
 
       // Validate service name is one of the known services
-      const knownServices = ['tts', 'image', 'pdf', 'csv', 'json', 'video', 'email'];
+      const knownServices = ['tts', 'image', 'pdf', 'csv', 'json', 'video', 'llm', 'email'];
       if (!knownServices.includes(serviceName)) {
         console.warn(`⚠ services/${file}\n  → Unknown service name: ${serviceName}, skipping`);
         continue;

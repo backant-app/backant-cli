@@ -215,7 +215,12 @@ export function canonicalizeWorkspace(
         try {
           const content = fs.readFileSync(routeJsonPath, "utf-8");
           const routeJson = JSON.parse(content);
-          const formatted = canonicalizeJson(routeJson, ["method", "path", "action"]);
+          const formatted = canonicalizeJson(routeJson, [
+            "method",
+            "path",
+            "action",
+            "flow",
+          ]);
           fs.writeFileSync(routeJsonPath, formatted, "utf-8");
         } catch (error) {
           // Skip invalid files

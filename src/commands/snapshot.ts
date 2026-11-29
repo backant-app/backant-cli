@@ -5,6 +5,7 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
+import { scanFlows } from "../utils/flow-scanner.js";
 import {
   calculateDomainHash,
   calculateAlgorithmHash,
@@ -16,24 +17,28 @@ import {
   canonicalizeActions,
 } from "../utils/format-utils.js";
 
-interface Config {
+export interface Config {
   name: string;
   version: string;
   schemaVersion: number;
   autoFormat?: boolean;
+  applicationAuth?: Record<string, unknown>;
 }
 
 interface RouteJson {
   method: string;
   path: string;
-  action: string;
+  action?: string;
+  flow?: string;
+  metadata?: Record<string, unknown>;
 }
 
-interface StudioSnapshot {
+export interface StudioSnapshot {
   snapshotFormatVersion: number;
   project: {
     name: string;
   };
+  applicationAuth?: Record<string, unknown>;
   routes: Array<{
     id: string;
     method: string;
@@ -42,6 +47,8 @@ interface StudioSnapshot {
       entry: string;
     };
     actionId?: string;
+    flowId?: string;
+    metadata?: Record<string, unknown>;
   }>;
   actions?: Array<{
     id: string;
@@ -61,6 +68,12 @@ interface StudioSnapshot {
   services?: ServicesConfig;
   assets?: AssetsConfig;
   models?: ModelDefinition[];
+  flows?: Array<{
+    id: string;
+    name: string;
+    flow: any;
+    file: { entry: string };
+  }>;
   hashes?: {
     routes?: string;
     actions?: string;
@@ -70,28 +83,26 @@ interface StudioSnapshot {
   };
 }
 
-function loadConfig(projectRoot: string): Config | null {
+function loadConfig(projectRoot: string): Config {
   const configPath = path.join(projectRoot, "bestudio.config.json");
 
   if (!fs.existsSync(configPath)) {
-    console.error("✖ bestudio.config.json not found");
-    process.exit(1);
+    throw new Error("bestudio.config.json not found");
   }
 
+  let config: Config;
   try {
     const content = fs.readFileSync(configPath, "utf-8");
-    const config = JSON.parse(content) as Config;
-
-    if (!config.name) {
-      console.error("✖ config.name is required");
-      process.exit(1);
-    }
-
-    return config;
+    config = JSON.parse(content) as Config;
   } catch (error: any) {
-    console.error(`✖ Failed to parse bestudio.config.json: ${error.message}`);
-    process.exit(1);
+    throw new Error(`Failed to parse bestudio.config.json: ${error.message}`);
   }
+
+  if (!config.name) {
+    throw new Error("config.name is required");
+  }
+
+  return config;
 }
 
 function readRouteJson(routeJsonPath: string): RouteJson | null {
@@ -145,23 +156,37 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
       !routeJson ||
       !routeJson.method ||
       !routeJson.path ||
-      !routeJson.action
+      (!routeJson.action && !routeJson.flow)
     ) {
       continue;
     }
-
-    // Resolve action path relative to route.json location
-    const actionFullPath = path.resolve(
-      path.dirname(routeJsonPath),
-      routeJson.action
-    );
-    const actionRelativePath = getRelativePath(actionFullPath, projectRoot);
 
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
 
     // Calculate route.json relative path
     const routeJsonRelativePath = getRelativePath(routeJsonPath, projectRoot);
+
+    if (routeJson.flow) {
+      routes.push({
+        id: routeId,
+        method: routeJson.method,
+        path: routeJson.path,
+        file: {
+          entry: routeJsonRelativePath,
+        },
+        flowId: routeJson.flow,
+        ...(routeJson.metadata && { metadata: routeJson.metadata }),
+      });
+      continue;
+    }
+
+    // Resolve action path relative to route.json location
+    const actionFullPath = path.resolve(
+      path.dirname(routeJsonPath),
+      routeJson.action!
+    );
+    const actionRelativePath = getRelativePath(actionFullPath, projectRoot);
 
     // Generate actionId from route ID
     const actionId = `action-${routeId}`;
@@ -174,6 +199,7 @@ function scanRoutes(projectRoot: string): StudioSnapshot["routes"] {
         entry: routeJsonRelativePath,
       },
       actionId,
+      ...(routeJson.metadata && { metadata: routeJson.metadata }),
     });
   }
 
@@ -250,17 +276,13 @@ function scanActions(projectRoot: string): StudioSnapshot["actions"] {
     : undefined;
 }
 
-function generateSnapshot(projectRoot: string): StudioSnapshot & {
+export function generateSnapshot(projectRoot: string): StudioSnapshot & {
   serverId?: string;
   version?: number;
   pushedAt?: string;
   createdAt?: string;
 } {
   const config = loadConfig(projectRoot);
-
-  if (!config) {
-    process.exit(1);
-  }
 
   // Load existing snapshot to preserve metadata fields
   const existingSnapshotPath = path.join(
@@ -284,6 +306,17 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
   const modelsRaw = scanModels(projectRoot);
+  const flowsRaw = scanFlows(projectRoot);
+
+  // Add file.entry to flows
+  const flows = flowsRaw.map((f) => ({
+    id: f.id,
+    name: f.name,
+    flow: f.flow,
+    file: {
+      entry: f.filePath,
+    },
+  }));
 
   // Add file.entry to jobs
   const jobs = jobsRaw.map((job) => ({
@@ -305,8 +338,8 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
   // Convert routes to hash format (with actionId instead of action.file)
   // For hash calculation, we need routes with actionId references
   const routesForHash = routes.map((route) => {
-    // Generate actionId from route ID
-    const actionId = `action-${route.id}`;
+    // For flow routes, actionId is empty
+    const actionId = route.flowId ? "" : (route.actionId || `action-${route.id}`);
     return {
       id: route.id,
       method: route.method,
@@ -345,12 +378,14 @@ function generateSnapshot(projectRoot: string): StudioSnapshot & {
     project: {
       name: config.name,
     },
+    ...(config.applicationAuth && { applicationAuth: config.applicationAuth }),
     routes: canonicalizeRoutes(routes),
     actions: actions ? canonicalizeActions(actions) : undefined,
     jobs: jobs.length > 0 ? canonicalizeJobs(jobs) : undefined,
     services: services || undefined,
     assets: assets || undefined,
     models: models.length > 0 ? canonicalizeModels(models) : undefined,
+    flows: flows.length > 0 ? flows : undefined,
     hashes: {
       routes: routesHash,
       ...(actionsHash && { actions: actionsHash }),
@@ -406,9 +441,14 @@ function runSnapshot(options: { out?: string }) {
 
   console.log("📦 Generating snapshot...");
 
-  const snapshot = generateSnapshot(projectRoot);
-
-  writeSnapshot(snapshot, outputPath);
+  let snapshot: ReturnType<typeof generateSnapshot>;
+  try {
+    snapshot = generateSnapshot(projectRoot);
+    writeSnapshot(snapshot, outputPath);
+  } catch (error: any) {
+    console.error(`✖ ${error.message || "Failed to generate snapshot"}`);
+    process.exit(1);
+  }
 
   const relativeOutputPath = path
     .relative(projectRoot, outputPath)
@@ -426,10 +466,15 @@ function runSnapshot(options: { out?: string }) {
     console.log(`✔ Assets config scanned`);
   }
   console.log(`✔ Models scanned: ${snapshot.models?.length || 0}`);
+  console.log(`✔ Flows scanned: ${snapshot.flows?.length || 0}`);
   console.log(`✔ Snapshot written: ${relativeOutputPath}`);
 }
 
 export const snapshotCommand = new Command("snapshot")
-  .option("--out <file>", "output file path")
+  .option("--out <file>", "Output file path (default: .bestudio/snapshot.json)")
   .description("Generate BE Studio project snapshot")
+  .addHelpText("after", `
+Example:
+  bestudio snapshot --out .bestudio/snapshot.json
+`)
   .action(runSnapshot);

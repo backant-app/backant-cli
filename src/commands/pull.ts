@@ -1,20 +1,12 @@
 import { Command } from "commander";
 import fs from "fs";
 import path from "path";
-import os from "os";
 import { writeSnapshotToWorkspace } from "../utils/snapshot-writer.js";
+import { resolveConnection } from "../utils/connection.js";
 import {
   canonicalizeWorkspace,
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
-
-interface AuthData {
-  apiUrl: string;
-  accessToken: string;
-  userId: string;
-  tenantId: string;
-  loggedInAt: string;
-}
 
 interface PullResponse {
   success: boolean;
@@ -25,26 +17,6 @@ interface PullResponse {
     algorithmHash: string;
   };
   error?: string;
-}
-
-function getAuthPath(): string {
-  const homeDir = os.homedir();
-  return path.join(homeDir, ".bestudio", "auth.json");
-}
-
-function loadAuth(): AuthData | null {
-  const authPath = getAuthPath();
-
-  if (!fs.existsSync(authPath)) {
-    return null;
-  }
-
-  try {
-    const content = fs.readFileSync(authPath, "utf-8");
-    return JSON.parse(content) as AuthData;
-  } catch {
-    return null;
-  }
 }
 
 function loadSnapshotFile(projectRoot: string): any | null {
@@ -75,6 +47,16 @@ function loadConfig(projectRoot: string): { autoFormat?: boolean } | null {
   }
 }
 
+export interface PullCommandOptions {
+  local?: boolean;
+  env?: string;
+  url?: string;
+  token?: string;
+  projectRoot?: string;
+}
+
+const VALID_ENVS = ["dev", "staging", "prod"] as const;
+
 async function pullDomain(
   apiUrl: string,
   accessToken: string,
@@ -82,7 +64,10 @@ async function pullDomain(
   serverId: string,
   env: string = "dev"
 ): Promise<NonNullable<PullResponse["data"]>> {
-  const url = `${apiUrl}/system/snapshot/pull?domain=${domain}&serverId=${serverId}&env=${env}`;
+  const url = `${apiUrl.replace(
+    /\/+$/,
+    ""
+  )}/system/snapshot/pull?domain=${domain}&serverId=${serverId}&env=${env}`;
 
   let response: Response;
   try {
@@ -101,7 +86,7 @@ async function pullDomain(
 
   let apiResponse: PullResponse;
   try {
-    apiResponse = await response.json();
+    apiResponse = (await response.json()) as PullResponse;
   } catch (error: any) {
     throw new Error("Failed to parse response as JSON");
   }
@@ -109,7 +94,9 @@ async function pullDomain(
   if (!response.ok || !apiResponse.success) {
     const errorMessage =
       apiResponse.error || response.statusText || "Pull failed";
-    throw new Error(errorMessage);
+    const err = new Error(errorMessage) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
 
   if (!apiResponse.data) {
@@ -119,16 +106,33 @@ async function pullDomain(
   return apiResponse.data;
 }
 
-async function pullCommand(domain?: string) {
-  // 1. Check login
-  const auth = loadAuth();
-  if (!auth) {
-    console.error("✖ Not logged in. Run `bestudio login`");
+export async function pullCommand(
+  domain?: string,
+  options: PullCommandOptions = {}
+) {
+  const resolvedEnv = options.env || process.env.BESTUDIO_ENV || "dev";
+  if (!VALID_ENVS.includes(resolvedEnv as any)) {
+    console.error(
+      `✖ Invalid environment "${resolvedEnv}". Must be one of: ${VALID_ENVS.join(
+        ", "
+      )}`
+    );
+    process.exit(1);
+  }
+
+  let apiUrl: string;
+  let accessToken: string;
+  try {
+    const connection = resolveConnection(options);
+    apiUrl = connection.apiUrl;
+    accessToken = connection.accessToken;
+  } catch (error: any) {
+    console.error(`✖ ${error.message || "Connection could not be resolved"}`);
     process.exit(1);
   }
 
   // 2. Check project
-  const projectRoot = process.cwd();
+  const projectRoot = options.projectRoot || process.cwd();
   const snapshotFile = loadSnapshotFile(projectRoot);
 
   if (!snapshotFile || !snapshotFile.serverId) {
@@ -138,13 +142,15 @@ async function pullCommand(domain?: string) {
   }
 
   // 3. Determine domains to pull
-  const allDomains = ["routes", "actions", "jobs", "models"];
+  const allDomains = ["routes", "actions", "jobs", "models", "flows"];
   const domainsToPull: string[] = domain ? [domain] : allDomains;
 
   // 4. Validate domain(s)
   for (const dom of domainsToPull) {
     if (!allDomains.includes(dom)) {
-      console.error("✖ Domain must be one of: routes, actions, jobs, models");
+      console.error(
+        "✖ Domain must be one of: routes, actions, jobs, models, flows"
+      );
       process.exit(1);
     }
   }
@@ -157,7 +163,7 @@ async function pullCommand(domain?: string) {
     fs.mkdirSync(snapshotDir, { recursive: true });
   }
 
-  // Load existing snapshot
+  // Load existing snapshot (preserves flows, services, assets, etc.)
   let existingSnapshot = snapshotFile || {
     snapshotFormatVersion: 1,
     project: snapshotFile?.project || { name: "" },
@@ -177,11 +183,11 @@ async function pullCommand(domain?: string) {
       console.log(`📥 Pulling ${dom} domain...`);
 
       const result = await pullDomain(
-        auth.apiUrl,
-        auth.accessToken,
+        apiUrl,
+        accessToken,
         dom,
         snapshotFile.serverId,
-        "dev" // Default to dev for now
+        resolvedEnv
       );
 
       // Update snapshot for this domain
@@ -191,7 +197,7 @@ async function pullCommand(domain?: string) {
         [dom]: result.snapshot,
         hashes: {
           ...existingSnapshot.hashes,
-          [dom]: result.currentHash,
+          ...(dom !== "flows" && { [dom]: result.currentHash }),
           algorithm: result.algorithmHash,
         },
       };
@@ -207,6 +213,14 @@ async function pullCommand(domain?: string) {
 
       console.log(`✔ Pulled ${dom} domain`);
     } catch (error: any) {
+      // Allow graceful skip of "flows" on older backends that return 400 when pulling all domains
+      if (!domain && dom === "flows" && error.status === 400) {
+        console.warn(
+          `⚠ Skipping flows domain pull (backend does not support pulling flows)`
+        );
+        continue;
+      }
+
       console.error(`✖ Failed to pull ${dom} domain`);
       if (error.message) {
         console.error(`  ${error.message}`);
@@ -245,6 +259,16 @@ export const pullCommandDefinition = new Command("pull")
   .description("Pull domain snapshot from BE Studio")
   .argument(
     "[domain]",
-    "Domain to pull: routes, actions, jobs, or models (optional, pulls all if omitted)"
+    "Domain to pull: routes, actions, jobs, models, or flows (optional, pulls all if omitted)"
   )
-  .action(pullCommand);
+  .option("--local", "Target local BE Studio at http://localhost:3000")
+  .option("--env <env>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
+  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
+  .addHelpText("after", `
+Examples:
+  bestudio pull
+  bestudio pull flows --env dev
+  bestudio pull flows --local --env dev
+`)
+  .action((domain, options) => pullCommand(domain, options));

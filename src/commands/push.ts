@@ -1,12 +1,11 @@
 import { Command } from "commander";
 import fs from "fs";
 import path from "path";
-import os from "os";
-import { execSync } from "child_process";
 import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
+import { scanFlows } from "../utils/flow-scanner.js";
 import { generateLiveModels } from "../utils/live-models-generator.js";
 import {
   calculateDomainHash,
@@ -16,8 +15,10 @@ import {
   canonicalizeWorkspace,
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
+import { validateProject } from "./validate.js";
+import { resolveConnection } from "../utils/connection.js";
 
-// Helper function to scan routes in workspace format (with actionId)
+// Helper function to scan routes in workspace format (with actionId or flowId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
   id: string;
   method: string;
@@ -25,7 +26,9 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
   file: {
     entry: string;
   };
-  actionId: string;
+  actionId?: string;
+  flowId?: string;
+  metadata?: Record<string, unknown>;
 }> {
   const routesDir = path.join(projectRoot, "routes");
   const routes: Array<{
@@ -35,7 +38,9 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
     file: {
       entry: string;
     };
-    actionId: string;
+    actionId?: string;
+    flowId?: string;
+    metadata?: Record<string, unknown>;
   }> = [];
 
   if (!fs.existsSync(routesDir)) {
@@ -68,29 +73,34 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
       !routeJson ||
       !routeJson.method ||
       !routeJson.path ||
-      !routeJson.action
+      (!routeJson.action && !routeJson.flow)
     ) {
       continue;
     }
 
-    // Resolve action path relative to route.json location
-    const actionFullPath = path.resolve(
-      path.dirname(routeJsonPath),
-      routeJson.action
-    );
-    const actionRelativePath = path
-      .relative(projectRoot, actionFullPath)
-      .replace(/\\/g, "/");
-
     // Generate route ID
     const routeId = `${routeJson.method}:${routeJson.path}`;
-
-    // Generate actionId from route ID
-    const actionId = `action-${routeId}`;
 
     const routeJsonRelativePath = path
       .relative(projectRoot, routeJsonPath)
       .replace(/\\/g, "/");
+
+    if (routeJson.flow) {
+      routes.push({
+        id: routeId,
+        method: routeJson.method,
+        path: routeJson.path,
+        file: {
+          entry: routeJsonRelativePath,
+        },
+        flowId: routeJson.flow,
+        ...(routeJson.metadata && { metadata: routeJson.metadata }),
+      });
+      continue;
+    }
+
+    // Generate actionId from route ID
+    const actionId = `action-${routeId}`;
 
     routes.push({
       id: routeId,
@@ -100,42 +110,41 @@ function scanRoutesForSnapshot(projectRoot: string): Array<{
         entry: routeJsonRelativePath,
       },
       actionId,
+      ...(routeJson.metadata && { metadata: routeJson.metadata }),
     });
   }
 
   return routes;
 }
 
-interface Config {
+export interface Config {
   name: string;
   version: string;
   schemaVersion: number;
   autoFormat?: boolean;
+  applicationAuth?: Record<string, unknown>;
 }
 
 interface RouteJson {
   method: string;
   path: string;
-  action: string;
+  action?: string;
+  flow?: string;
+  metadata?: Record<string, unknown>;
 }
 
-interface AuthData {
-  apiUrl: string;
-  accessToken: string;
-  userId: string;
-  tenantId: string;
-  loggedInAt: string;
-}
-
-interface PushSnapshot {
+export interface PushSnapshot {
   project: {
     name: string;
   };
+  applicationAuth?: Record<string, unknown>;
   routes: Array<{
     id: string;
     method: string;
     path: string;
     actionId?: string; // Reference to action ID
+    flowId?: string; // Reference to flow ID
+    metadata?: Record<string, unknown>;
     file: {
       entry: string;
     };
@@ -162,9 +171,27 @@ interface PushSnapshot {
       };
     }
   >;
+  flows?: Array<{
+    id: string;
+    name: string;
+    flow: any;
+    file: {
+      entry: string;
+    };
+  }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
   createdAt: string;
+}
+
+export interface PushResult {
+  success?: boolean;
+  hash?: string;
+  conflict?: boolean;
+  currentHash?: string;
+  reason?: string;
+  suggestion?: string;
+  error?: string;
 }
 
 interface BackendApiResponse {
@@ -175,59 +202,41 @@ interface BackendApiResponse {
   };
   error?: string;
   results?: {
-    routes?: {
-      success?: boolean;
-      hash?: string;
-      conflict?: boolean;
-      currentHash?: string;
-      reason?: string;
-      suggestion?: string;
-    };
-    actions?: {
-      success?: boolean;
-      hash?: string;
-      conflict?: boolean;
-      currentHash?: string;
-      reason?: string;
-      suggestion?: string;
-    };
-    jobs?: {
-      success?: boolean;
-      hash?: string;
-      conflict?: boolean;
-      currentHash?: string;
-      reason?: string;
-      suggestion?: string;
-    };
-    models?: {
-      success?: boolean;
-      hash?: string;
-      conflict?: boolean;
-      currentHash?: string;
-      reason?: string;
-      suggestion?: string;
-    };
+    routes?: PushResult;
+    actions?: PushResult;
+    jobs?: PushResult;
+    models?: PushResult;
+    flows?: PushResult;
+    services?: PushResult;
+    assets?: PushResult;
+    applicationAuth?: PushResult;
   };
 }
 
-function getAuthPath(): string {
-  const homeDir = os.homedir();
-  return path.join(homeDir, ".bestudio", "auth.json");
+export type PushEnv = "dev" | "staging" | "prod";
+
+const VALID_ENVS: readonly PushEnv[] = ["dev", "staging", "prod"];
+
+function assertValidEnv(env: string): asserts env is PushEnv {
+  if (!VALID_ENVS.includes(env as PushEnv)) {
+    throw new Error(
+      `Invalid environment "${env}". Must be one of: ${VALID_ENVS.join(", ")}`
+    );
+  }
 }
 
-function loadAuth(): AuthData | null {
-  const authPath = getAuthPath();
+export interface PushCommandOptions {
+  force?: boolean;
+  local?: boolean;
+  env?: string;
+  url?: string;
+  token?: string;
+  projectRoot?: string;
+}
 
-  if (!fs.existsSync(authPath)) {
-    return null;
-  }
-
-  try {
-    const content = fs.readFileSync(authPath, "utf-8");
-    return JSON.parse(content) as AuthData;
-  } catch {
-    return null;
-  }
+export interface PushCommandDeps {
+  pushSnapshot?: typeof pushSnapshot;
+  validateProject?: typeof validateProject;
 }
 
 function loadConfig(projectRoot: string): Config | null {
@@ -251,20 +260,23 @@ function loadConfig(projectRoot: string): Config | null {
   }
 }
 
-function runValidate(): boolean {
-  try {
-    // Run validate command and capture output
-    execSync("bestudio validate", {
-      stdio: "pipe",
-      cwd: process.cwd(),
-    });
-    return true;
-  } catch (error: any) {
-    // Validation failed
-    const output = error.stdout?.toString() || error.stderr?.toString() || "";
-    console.log(output);
+function runValidate(
+  projectRoot: string,
+  validateFn: typeof validateProject = validateProject
+): boolean {
+  const result = validateFn(projectRoot);
+  if (result.warnings.length > 0) {
+    for (const warning of result.warnings) {
+      console.log(`⚠ ${warning.path}\n  → ${warning.message}`);
+    }
+  }
+  if (!result.valid) {
+    for (const error of result.errors) {
+      console.error(`✖ ${error.path}\n  → ${error.message}`);
+    }
     return false;
   }
+  return true;
 }
 
 function readRouteJson(routeJsonPath: string): RouteJson | null {
@@ -318,7 +330,7 @@ function readActionConfig(
   }
 }
 
-function generatePushSnapshot(
+export function generatePushSnapshot(
   projectRoot: string,
   config: Config
 ): PushSnapshot {
@@ -366,33 +378,47 @@ function generatePushSnapshot(
         !routeJson ||
         !routeJson.method ||
         !routeJson.path ||
-        !routeJson.action
+        (!routeJson.action && !routeJson.flow)
       ) {
         return;
       }
 
-      // Read action source
-      const actionSource = readActionSource(routeJson.action, routeJsonPath);
-      if (!actionSource) {
-        return;
-      }
-
-      // Read action config (config.ts) if it exists
-      const configCode = readActionConfig(routeJson.action, routeJsonPath);
-
       // Generate route ID from method + path (stable identifier)
       const routeId = `${routeJson.method}:${routeJson.path}`;
-
-      // Generate action ID from route ID (for now, can be improved later)
-      const actionId = `action-${routeId}`;
 
       // Calculate file paths
       const routeJsonRelativePath = path
         .relative(projectRoot, routeJsonPath)
         .replace(/\\/g, "/");
+
+      if (routeJson.flow) {
+        routes.push({
+          id: routeId,
+          method: routeJson.method,
+          path: routeJson.path,
+          flowId: routeJson.flow,
+          file: {
+            entry: routeJsonRelativePath,
+          },
+        });
+        return;
+      }
+
+      // Read action source
+      const actionSource = readActionSource(routeJson.action!, routeJsonPath);
+      if (!actionSource) {
+        return;
+      }
+
+      // Read action config (config.ts) if it exists
+      const configCode = readActionConfig(routeJson.action!, routeJsonPath);
+
+      // Generate action ID from route ID (for now, can be improved later)
+      const actionId = `action-${routeId}`;
+
       const actionFullPath = path.resolve(
         path.dirname(routeJsonPath),
-        routeJson.action
+        routeJson.action!
       );
       const actionRelativePath = path
         .relative(projectRoot, actionFullPath)
@@ -423,11 +449,20 @@ function generatePushSnapshot(
     });
   }
 
-  // Scan jobs, services, assets, models
+  // Scan jobs, services, assets, models, flows
   const jobs = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
   const models = scanModels(projectRoot);
+  const flowsRaw = scanFlows(projectRoot);
+  const flows = flowsRaw.map((f) => ({
+    id: f.id,
+    name: f.name,
+    flow: f.flow,
+    file: {
+      entry: f.filePath,
+    },
+  }));
 
   const actions =
     actionsMap.size > 0
@@ -438,8 +473,10 @@ function generatePushSnapshot(
     project: {
       name: config.name,
     },
+    ...(config.applicationAuth && { applicationAuth: config.applicationAuth }),
     routes,
     actions,
+    flows: flows.length > 0 ? flows : undefined,
     jobs:
       jobs.length > 0
         ? jobs.map((j) => ({
@@ -482,7 +519,7 @@ function loadSnapshotFile(projectRoot: string): any | null {
   }
 }
 
-async function pushSnapshot(
+export async function pushSnapshot(
   apiUrl: string,
   accessToken: string,
   snapshot: PushSnapshot,
@@ -492,18 +529,21 @@ async function pushSnapshot(
     actions?: string;
     jobs?: string;
     models?: string;
-  }
+  },
+  env: PushEnv = "dev"
 ): Promise<BackendApiResponse["results"]> {
-  const url = `${apiUrl}/system/snapshot/push`;
+  assertValidEnv(env);
+  const url = `${apiUrl.replace(/\/+$/, "")}/system/snapshot/push`;
 
   // Build domain-based push request
   const pushRequest: any = {
     snapshot: {
       project: snapshot.project,
+      ...(snapshot.applicationAuth && { applicationAuth: snapshot.applicationAuth }),
     },
     domains: {},
     algorithmHash,
-    env: "dev", // Default to dev for now
+    env,
   };
 
   // Add routes domain
@@ -540,6 +580,27 @@ async function pushSnapshot(
     };
   }
 
+  // Add flows domain
+  if (snapshot.flows && snapshot.flows.length > 0) {
+    pushRequest.domains.flows = {
+      snapshot: snapshot.flows,
+    };
+  }
+
+  // Add services domain
+  if (snapshot.services && Object.keys(snapshot.services).length > 0) {
+    pushRequest.domains.services = {
+      snapshot: snapshot.services,
+    };
+  }
+
+  // Add assets domain
+  if (snapshot.assets && Object.keys(snapshot.assets).length > 0) {
+    pushRequest.domains.assets = {
+      snapshot: snapshot.assets,
+    };
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -558,7 +619,7 @@ async function pushSnapshot(
 
   let apiResponse: BackendApiResponse;
   try {
-    apiResponse = await response.json();
+    apiResponse = (await response.json()) as BackendApiResponse;
   } catch (error: any) {
     throw new Error("Failed to parse response as JSON");
   }
@@ -569,19 +630,44 @@ async function pushSnapshot(
     throw new Error(errorMessage);
   }
 
-  return apiResponse.results || {};
+  const results = apiResponse.results || {};
+  if (apiResponse.data) {
+    Object.defineProperty(results, "__meta", {
+      value: apiResponse.data,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+
+  return results;
 }
 
-async function pushCommand(options: { force?: boolean }) {
-  // 1. Check login
-  const auth = loadAuth();
-  if (!auth) {
-    console.error("✖ Not logged in. Run `bestudio login`");
+export async function pushCommand(
+  options: PushCommandOptions = {},
+  deps?: PushCommandDeps
+): Promise<void> {
+  // 1. Resolve environment and target-scoped credentials.
+  const resolvedEnv = options.env || process.env.BESTUDIO_ENV || "dev";
+  try {
+    assertValidEnv(resolvedEnv);
+  } catch (error: any) {
+    console.error(`✖ ${error.message}`);
+    process.exit(1);
+  }
+
+  let apiUrl: string;
+  let accessToken: string;
+  try {
+    const connection = resolveConnection(options);
+    apiUrl = connection.apiUrl;
+    accessToken = connection.accessToken;
+  } catch (error: any) {
+    console.error(`✖ ${error.message || "Connection could not be resolved"}`);
     process.exit(1);
   }
 
   // 2. Check project
-  const projectRoot = process.cwd();
+  const projectRoot = options.projectRoot || process.cwd();
   const config = loadConfig(projectRoot);
   if (!config) {
     console.error("✖ Not a BE Studio project");
@@ -597,17 +683,15 @@ async function pushCommand(options: { force?: boolean }) {
 
     if (!routesCanonical || !jobsCanonical || !modelsCanonical) {
       // For now, canonical check is basic - format system can be enhanced
-      // We don't fail here since format is not fully implemented
-      // console.error("✖ Workspace is not canonical");
-      // console.error("  Run: bestudio format");
-      // console.error("  Or use --force to bypass (not recommended)");
-      // process.exit(1);
     }
   }
 
   // 4. Run validation
   console.log("🔍 Validating project...");
-  const isValid = runValidate();
+  const isValid = runValidate(
+    projectRoot,
+    deps?.validateProject ?? validateProject
+  );
   if (!isValid) {
     console.error("✖ Validation failed. Fix errors before push.");
     process.exit(1);
@@ -659,12 +743,14 @@ async function pushCommand(options: { force?: boolean }) {
   // 8. Push to backend
   console.log("🚀 Pushing to BE Studio...");
   try {
-    const results = await pushSnapshot(
-      auth.apiUrl,
-      auth.accessToken,
+    const pushFn = deps?.pushSnapshot ?? pushSnapshot;
+    const results = await pushFn(
+      apiUrl,
+      accessToken,
       snapshot,
       algorithmHash,
-      lastKnownHashes
+      lastKnownHashes,
+      resolvedEnv
     );
 
     // 9. Handle results (partial success)
@@ -673,62 +759,49 @@ async function pushCommand(options: { force?: boolean }) {
       process.exit(1);
     }
 
+    const domainEntries: Array<
+      [keyof NonNullable<BackendApiResponse["results"]>, string]
+    > = [
+      ["routes", "Routes"],
+      ["actions", "Actions"],
+      ["jobs", "Jobs"],
+      ["models", "Models"],
+      ["flows", "Flows"],
+      ["services", "Services"],
+      ["assets", "Assets"],
+      ["applicationAuth", "Application auth"],
+    ];
+
     let hasConflicts = false;
+    let hasErrors = false;
     let hasSuccess = false;
 
-    if (results.routes) {
-      if (results.routes.conflict) {
-        hasConflicts = true;
-        console.error("✖ Routes: Conflict detected");
-        console.error(`  Current hash: ${results.routes.currentHash}`);
-        if (results.routes.suggestion) {
-          console.error(`  ${results.routes.suggestion}`);
-        }
-      } else if (results.routes.success) {
-        hasSuccess = true;
-        console.log("✔ Routes: Pushed successfully");
-      }
-    }
+    for (const [domainKey, label] of domainEntries) {
+      const domainResult = results[domainKey];
+      if (!domainResult) continue;
 
-    if (results.actions) {
-      if (results.actions.conflict) {
+      if (domainResult.conflict) {
         hasConflicts = true;
-        console.error("✖ Actions: Conflict detected");
-        console.error(`  Current hash: ${results.actions.currentHash}`);
-        if (results.actions.suggestion) {
-          console.error(`  ${results.actions.suggestion}`);
+        console.error(`✖ ${label}: Conflict detected`);
+        if (domainResult.currentHash) {
+          console.error(`  Current hash: ${domainResult.currentHash}`);
         }
-      } else if (results.actions.success) {
-        hasSuccess = true;
-        console.log("✔ Actions: Pushed successfully");
-      }
-    }
-
-    if (results.jobs) {
-      if (results.jobs.conflict) {
-        hasConflicts = true;
-        console.error("✖ Jobs: Conflict detected");
-        console.error(`  Current hash: ${results.jobs.currentHash}`);
-        if (results.jobs.suggestion) {
-          console.error(`  ${results.jobs.suggestion}`);
+        if (domainResult.reason) {
+          console.error(`  ${domainResult.reason}`);
         }
-      } else if (results.jobs.success) {
-        hasSuccess = true;
-        console.log("✔ Jobs: Pushed successfully");
-      }
-    }
-
-    if (results.models) {
-      if (results.models.conflict) {
-        hasConflicts = true;
-        console.error("✖ Models: Conflict detected");
-        console.error(`  Current hash: ${results.models.currentHash}`);
-        if (results.models.suggestion) {
-          console.error(`  ${results.models.suggestion}`);
+        if (domainResult.suggestion) {
+          console.error(`  ${domainResult.suggestion}`);
         }
-      } else if (results.models.success) {
+      } else if (domainResult.error || domainResult.success === false) {
+        hasErrors = true;
+        console.error(
+          `✖ ${label}: ${
+            domainResult.error || domainResult.reason || "Push failed"
+          }`
+        );
+      } else if (domainResult.success) {
         hasSuccess = true;
-        console.log("✔ Models: Pushed successfully");
+        console.log(`✔ ${label}: Pushed successfully`);
       }
     }
 
@@ -751,7 +824,13 @@ async function pushCommand(options: { force?: boolean }) {
       models: [],
     };
 
-    // Convert routes to workspace format (with actionId)
+    const meta = (results as any)?.__meta as
+      | BackendApiResponse["data"]
+      | undefined;
+    const resolvedServerId = meta?.serverId || existingSnapshot.serverId;
+    const resolvedVersion = meta?.version ?? existingSnapshot.version;
+
+    // Convert routes to workspace format
     // This ensures snapshot file format consistency with snapshot command
     const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
 
@@ -760,12 +839,14 @@ async function pushCommand(options: { force?: boolean }) {
     const snapshotToSave = {
       snapshotFormatVersion: 1,
       project: snapshot.project,
+      ...(snapshot.applicationAuth && { applicationAuth: snapshot.applicationAuth }),
       routes: routesInWorkspaceFormat,
       actions: snapshot.actions
         ? [...snapshot.actions].sort((a, b) => a.id.localeCompare(b.id))
         : [],
       jobs: snapshot.jobs || [],
       models: snapshot.models || [],
+      flows: snapshot.flows || [],
       services: snapshot.services,
       assets: snapshot.assets,
       hashes: {
@@ -796,8 +877,8 @@ async function pushCommand(options: { force?: boolean }) {
           modelsHash,
         algorithm: algorithmHash,
       },
-      ...(existingSnapshot.serverId && { serverId: existingSnapshot.serverId }),
-      ...(existingSnapshot.version && { version: existingSnapshot.version }),
+      ...(resolvedServerId && { serverId: resolvedServerId }),
+      ...(resolvedVersion !== undefined && { version: resolvedVersion }),
       ...(existingSnapshot.createdAt && {
         createdAt: existingSnapshot.createdAt,
       }),
@@ -826,12 +907,12 @@ async function pushCommand(options: { force?: boolean }) {
       );
 
       // Extract base URL from apiUrl (remove /api suffix if exists)
-      let baseUrl = auth.apiUrl;
+      let baseUrl = apiUrl;
       if (baseUrl.endsWith("/api")) {
         baseUrl = baseUrl.slice(0, -4);
       }
 
-      const serverId = existingSnapshot.serverId || "unknown";
+      const serverId = resolvedServerId || "unknown";
       const liveModelsContent = generateLiveModels(
         snapshot.models,
         serverId,
@@ -846,10 +927,15 @@ async function pushCommand(options: { force?: boolean }) {
       console.log(`✔ LiveModels generated: ${liveModelsRelativePath}`);
     }
 
-    // 12. Check conflicts after saving snapshot
+    // 12. Check conflicts / errors after saving snapshot
     if (hasConflicts) {
       console.error("\n✖ Push completed with conflicts");
       console.error("  Resolve conflicts and push again");
+      process.exit(1);
+    }
+
+    if (hasErrors) {
+      console.error("\n✖ Push completed with errors");
       process.exit(1);
     }
 
@@ -891,6 +977,19 @@ async function pushCommand(options: { force?: boolean }) {
 }
 
 export const pushCommandDefinition = new Command("push")
-  .description("Push project snapshot to BE Studio")
+  .description("Push project snapshot to BE Studio Cloud by default; use --local for local development")
   .option("--force", "Bypass canonical format check")
-  .action(pushCommand);
+  .option("--local", "Target local BE Studio at http://localhost:3000")
+  .option("--env <env>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
+  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
+  .addHelpText("after", `
+Examples:
+  bestudio validate
+  bestudio push --env dev
+  bestudio push --local --env dev
+
+Cloud is the default target. --local selects the local BE Studio server;
+--env selects dev, staging, or prod within the selected server.
+`)
+  .action((options) => pushCommand(options));

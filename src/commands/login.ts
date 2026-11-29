@@ -1,8 +1,6 @@
 import { Command } from "commander";
-import fs from "fs";
-import path from "path";
 import readline from "readline";
-import os from "os";
+import { getConnectionTarget, getTargetApiUrl, saveAuthProfile } from "../utils/connection.js";
 
 interface LoginResponse {
   token: string;
@@ -14,14 +12,6 @@ interface BackendApiResponse {
   success: boolean;
   data?: LoginResponse;
   error?: string;
-}
-
-interface AuthData {
-  apiUrl: string;
-  accessToken: string;
-  userId: string;
-  tenantId: string;
-  loggedInAt: string;
 }
 
 function question(rl: readline.Interface, prompt: string): Promise<string> {
@@ -156,40 +146,19 @@ async function loginRequest(
   return data;
 }
 
-function getAuthDir(): string {
-  const homeDir = os.homedir();
-  return path.join(homeDir, ".bestudio");
-}
-
-function getAuthPath(): string {
-  return path.join(getAuthDir(), "auth.json");
-}
-
-function saveAuth(apiUrl: string, loginResponse: LoginResponse): void {
-  const authDir = getAuthDir();
-
-  // Create ~/.bestudio if missing
-  if (!fs.existsSync(authDir)) {
-    fs.mkdirSync(authDir, { recursive: true });
-  }
-
-  const authData: AuthData = {
-    apiUrl,
+function saveAuth(target: ReturnType<typeof getConnectionTarget>, apiUrl: string, loginResponse: LoginResponse): void {
+  saveAuthProfile(target, apiUrl, {
     accessToken: loginResponse.token,
     userId: loginResponse.userId,
     tenantId: loginResponse.tenantId,
     loggedInAt: new Date().toISOString(),
-  };
-
-  const authPath = getAuthPath();
-  fs.writeFileSync(authPath, JSON.stringify(authData, null, 2), "utf-8");
+  });
 }
 
-async function loginCommand(options: { url?: string }) {
-  const defaultApiUrl = "http://localhost:3000";
-  const apiUrl = options.url || defaultApiUrl;
-
+async function loginCommand(options: { local?: boolean; url?: string }) {
   try {
+    const apiUrl = getTargetApiUrl(options);
+    const target = getConnectionTarget(options);
     // Prompt for credentials
     const { email, password } = await promptCredentials();
 
@@ -197,9 +166,9 @@ async function loginCommand(options: { url?: string }) {
     const loginResponse = await loginRequest(apiUrl, email, password);
 
     // Save auth data
-    saveAuth(apiUrl, loginResponse);
+    saveAuth(target, apiUrl, loginResponse);
 
-    console.log(`✔ Logged in as ${email}`);
+    console.log(`✔ Logged in to ${options.local ? "local BE Studio" : options.url ? apiUrl : "BE Studio Cloud"} as ${email}`);
   } catch (error: any) {
     console.error("✖ Login failed");
     if (error.message) {
@@ -210,6 +179,15 @@ async function loginCommand(options: { url?: string }) {
 }
 
 export const loginCommandDefinition = new Command("login")
-  .description("Login to BE Studio")
-  .option("--url <url>", "API URL")
+  .description("Authenticate with BE Studio Cloud or a local instance")
+  .option("--local", "Login to local BE Studio at http://localhost:3000")
+  .option("--url <url>", "API URL for a custom BE Studio instance")
+  .addHelpText("after", `
+Examples:
+  bestudio login
+  bestudio login --local
+
+Cloud and local credentials are saved separately. Each target requires a
+one-time login. Use --local on later commands to select the local target.
+`)
   .action(loginCommand);

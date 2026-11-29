@@ -1,0 +1,37 @@
+import { spawnSync } from "node:child_process";
+
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const pack = spawnSync(npmCommand, ["pack", "--dry-run", "--json"], {
+  encoding: "utf8",
+});
+
+if (pack.status !== 0) {
+  process.stderr.write(pack.stderr);
+  process.exit(pack.status ?? 1);
+}
+
+let packageInfo;
+try {
+  [packageInfo] = JSON.parse(pack.stdout);
+} catch (error) {
+  throw new Error(`Could not parse npm pack output: ${error.message}`);
+}
+
+const packedFiles = new Set(packageInfo.files.map((file) => file.path));
+const requiredFiles = [
+  "README.md",
+  "bin/bestudio.js",
+  "dist/index.js",
+  "dist/commands/skill.js",
+  "dist/utils/skill-installer.js",
+  "skills/bestudio/SKILL.md",
+  "skills/bestudio/project-entrypoint.md",
+  "skills/bestudio/references/project-definitions.md",
+];
+const missingFiles = requiredFiles.filter((file) => !packedFiles.has(file));
+
+if (missingFiles.length > 0) {
+  throw new Error(`NPM package is missing required files: ${missingFiles.join(", ")}`);
+}
+
+console.log(`✔ ${packageInfo.name}@${packageInfo.version} package contents verified (${requiredFiles.length} required files).`);

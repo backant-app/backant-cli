@@ -96,4 +96,9 @@ export const formatCommandDefinition = new Command("format")
     "[domain]",
     "Domain to format: routes, actions, jobs, or models (optional)"
   )
+  .addHelpText("after", `
+Examples:
+  bestudio format
+  bestudio format models
+`)
   .action(formatCommand);

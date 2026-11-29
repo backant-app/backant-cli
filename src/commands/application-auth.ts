@@ -17,11 +17,12 @@ function csv(value?: string): string[] { return value ? value.split(",").map((it
 const auth = new Command("auth").description("Configure application authentication and access");
 auth.command("inspect").description("Read application auth configuration from a live server")
   .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Target environment (dev, staging, prod)")
-  .option("--url <apiUrl>", "BE Studio API URL")
-  .option("--token <token>", "BE Studio platform access token")
+  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
+  .option("--local", "Target local BE Studio at http://localhost:3000")
+  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
   .option("--json", "Print structured JSON")
-  .action(async (options: { server?: string; env?: string; url?: string; token?: string; json?: boolean }) => {
+  .action(async (options: { server?: string; env?: string; local?: boolean; url?: string; token?: string; json?: boolean }) => {
     try {
       const ctx = await withServer(options);
       const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}`);
@@ -35,11 +36,12 @@ auth.command("users").description("List application users without password or se
   .option("--limit <number>", "Page size (1–100)", "50")
   .option("--offset <number>", "Zero-based offset", "0")
   .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Target environment (dev, staging, prod)")
-  .option("--url <apiUrl>", "BE Studio API URL")
-  .option("--token <token>", "BE Studio platform access token")
+  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
+  .option("--local", "Target local BE Studio at http://localhost:3000")
+  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
   .option("--json", "Print structured JSON")
-  .action(async (options: { limit: string; offset: string; server?: string; env?: string; url?: string; token?: string; json?: boolean }) => {
+  .action(async (options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; url?: string; token?: string; json?: boolean }) => {
     try {
       const limit = Number(options.limit);
       const offset = Number(options.offset);
@@ -102,7 +104,8 @@ auth.command("disable").description("Disable application authentication for the 
 });
 
 const roles = auth.command("role").description("Manage role definitions in bestudio.config.json");
-roles.command("add <name>").option("--permissions <list>", "Comma-separated permission names")
+roles.command("add <name>").description("Add a role to the project configuration")
+  .option("--permissions <list>", "Comma-separated permission names")
   .action((name: string, options: { permissions?: string }) => {
     try {
       const config = readConfig();
@@ -116,7 +119,7 @@ roles.command("add <name>").option("--permissions <list>", "Comma-separated perm
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
-roles.command("remove <name>").action((name: string) => {
+roles.command("remove <name>").description("Remove a role from the project configuration").action((name: string) => {
   try {
     const config = readConfig();
     const authConfig = config.applicationAuth;
@@ -132,6 +135,7 @@ roles.command("remove <name>").action((name: string) => {
 
 const policies = auth.command("policy").description("Manage named application authorization policies");
 policies.command("add <name>")
+  .description("Add an application authorization policy")
   .option("--roles <list>", "Allowed application roles")
   .option("--permissions <list>", "Required application permissions")
   .option("--organization-roles <list>", "Allowed organization roles")
@@ -196,7 +200,8 @@ auth.command("data-policy <model>")
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
-auth.command("email").command("configure")
+auth.command("email").description("Configure application auth email delivery")
+  .command("configure")
   .description("Configure the runtime email provider used for auth messages")
   .requiredOption("--provider <provider>", "Email provider: resend or smtp")
   .requiredOption("--from <address>", "Verified sender address")
@@ -234,10 +239,11 @@ auth.command("user-access <userId>")
   .option("--permissions <list>", "Comma-separated direct permissions")
   .option("--status <status>", "Set account status: active or disabled")
   .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Target environment (dev, staging, prod)")
-  .option("--url <apiUrl>", "BE Studio API URL")
-  .option("--token <token>", "BE Studio platform access token")
-  .action(async (userId: string, options: { roles: string; permissions?: string; status?: "active" | "disabled"; server?: string; env?: string; url?: string; token?: string }) => {
+  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
+  .option("--local", "Target local BE Studio at http://localhost:3000")
+  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
+  .action(async (userId: string, options: { roles: string; permissions?: string; status?: "active" | "disabled"; server?: string; env?: string; local?: boolean; url?: string; token?: string }) => {
     try {
       const ctx = await withServer(options);
       const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/users/${encodeURIComponent(userId)}/access`, {

@@ -2,10 +2,11 @@ import { Command } from "commander";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveConnection } from "../utils/connection.js";
 
 type Environment = "dev" | "staging" | "prod" | "test";
-type AuthData = { apiUrl: string; accessToken: string };
 export type Options = {
+  local?: boolean;
   env?: string;
   server?: string;
   url?: string;
@@ -22,14 +23,6 @@ function isSensitiveField(name: string): boolean {
   return sensitiveName.test(name) || ["name", "fullname", "firstname", "lastname"].includes(normalized);
 }
 
-function loadAuth(): AuthData | null {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(os.homedir(), ".bestudio", "auth.json"), "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function projectServerId(): string | undefined {
   try {
     const snapshot = JSON.parse(fs.readFileSync(path.join(process.cwd(), ".bestudio", "snapshot.json"), "utf8"));
@@ -44,13 +37,10 @@ export function context(options: Options) {
   if (!environments.includes(env as Environment)) {
     throw new Error(`Invalid environment "${env}". Choose dev, staging, or prod.`);
   }
-  const auth = loadAuth();
-  const apiUrl = (options.url || process.env.BESTUDIO_API_URL || auth?.apiUrl || "").replace(/\/+$/, "");
-  const token = options.token || process.env.BESTUDIO_TOKEN || auth?.accessToken;
-  if (!apiUrl || !token) throw new Error("Not logged in. Run `bestudio login`.");
+  const connection = resolveConnection(options);
   let serverId = options.server || projectServerId();
   if (!serverId) throw new Error("No server selected. Pass --server <id-or-name> or run from a project with .bestudio/snapshot.json.");
-  return { env: env as Environment, apiUrl: apiUrl.replace(/\/api$/i, ""), token, serverId };
+  return { env: env as Environment, apiUrl: connection.apiUrl, token: connection.accessToken, serverId };
 }
 
 export async function request<T = any>(ctx: ReturnType<typeof context>, pathname: string, init?: RequestInit): Promise<T> {
@@ -95,3 +85,235 @@ export async function withServer(options: Options) {
   ctx.serverId = await resolveServer(ctx);
   return ctx;
 }
+
+export function queryString(ctx: { serverId: string; env: string }) {
+  return `serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}`;
+}
+
+function safeSchema(schema: any) {
+  const fields = Array.isArray(schema?.fields) ? schema.fields : [];
+  return {
+    modelName: schema?.modelName,
+    fields: fields.map((field: any) => ({
+      name: field.name,
+      type: field.type,
+      required: field.required === true || field.rules?.some((rule: any) => rule.type === "required") === true,
+      ...(field.sensitive || field.private || field.writeOnly ? { sensitive: true } : {}),
+    })),
+  };
+}
+
+async function getSchema(ctx: ReturnType<typeof context>, model: string) {
+  const result = await request<ApiResponse>(ctx, `/api/database-explorer/models/${encodeURIComponent(model)}/schema?${queryString(ctx)}`);
+  if (!result.data) throw new Error(`Schema not found for model "${model}".`);
+  return result.data;
+}
+
+function schemaSensitiveFields(schema: any): Set<string> {
+  const fields = Array.isArray(schema?.fields) ? schema.fields : [];
+  return new Set(fields.filter((f: any) => f.sensitive || f.private || f.writeOnly || isSensitiveField(String(f.name || ""))).map((f: any) => f.name));
+}
+
+export function redactDocument(value: any, schema?: any): any {
+  const protectedFields = schemaSensitiveFields(schema);
+  const visit = (item: any): any => {
+    if (Array.isArray(item)) return item.map(visit);
+    if (!item || typeof item !== "object") return item;
+    const result: Record<string, any> = {};
+    for (const [key, child] of Object.entries(item)) {
+      result[key] = isSensitiveField(key) || protectedFields.has(key) ? "[REDACTED]" : visit(child);
+    }
+    return result;
+  };
+  return visit(value);
+}
+
+export function parseJsonOption(value: string | undefined, name: string): Record<string, any> | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error();
+    return parsed;
+  } catch {
+    throw new Error(`--${name} must be a valid JSON object.`);
+  }
+}
+
+export function parseSort(value?: string): Array<{ field: string; direction: "asc" | "desc" }> | undefined {
+  if (!value) return undefined;
+  return value.split(",").map((part) => {
+    const [field, rawDirection = "asc"] = part.trim().split(":");
+    const direction = rawDirection.toLowerCase();
+    if (!field || (direction !== "asc" && direction !== "desc")) throw new Error("--sort syntax: field:asc,otherField:desc");
+    return { field, direction };
+  });
+}
+
+function scopedField(field: string): string {
+  if (field === "_id" || field.startsWith("data.")) return field;
+  return `data.${field}`;
+}
+
+export function scopedSort(sort?: Array<{ field: string; direction: "asc" | "desc" }>) {
+  return sort?.map((item) => ({ ...item, field: scopedField(item.field) }));
+}
+
+export function scopedFilter(filter: Record<string, any>): Record<string, any> {
+  const result: Record<string, any> = {};
+  for (const [key, value] of Object.entries(filter)) {
+    if (key.startsWith("$")) {
+      result[key] = Array.isArray(value) ? value.map((v) => v && typeof v === "object" ? scopedFilter(v) : v) : (value && typeof value === "object" ? scopedFilter(value) : value);
+    } else {
+      if (["serverId", "env", "modelName"].includes(key) || ["data.serverId", "data.env", "data.modelName"].includes(key)) {
+        throw new Error(`--filter cannot target reserved field "${key}".`);
+      }
+      result[scopedField(key)] = value && typeof value === "object" && !Array.isArray(value) ? scopedFilter(value) : value;
+    }
+  }
+  return result;
+}
+
+async function queryDocuments(ctx: ReturnType<typeof context>, model: string, query: Record<string, any>) {
+  const result = await request<ApiResponse>(ctx, "/api/database-explorer/collections/modelData/query", {
+    method: "POST",
+    body: JSON.stringify({ serverId: ctx.serverId, env: ctx.env, modelName: model, query }),
+  });
+  if (!result.data) throw new Error("DB Explorer query returned no data.");
+  return result.data;
+}
+
+function output(value: any, json?: boolean) {
+  if (json) console.log(JSON.stringify(value, null, 2));
+  else console.log(value);
+}
+
+function printError(error: any) {
+  console.error(`✖ ${error?.message || "Data exploration failed"}`);
+  process.exitCode = 1;
+}
+
+async function inspectModels(options: Options) {
+  try {
+    const ctx = await withServer(options);
+    const result = await request<ApiResponse>(ctx, `/api/database-explorer/models?${queryString(ctx)}`);
+    const models = result.data?.models || [];
+    if (options.json) output({ serverId: ctx.serverId, env: ctx.env, models }, true);
+    else output(models.length ? `Models (${ctx.env}):\n${models.map((name: string) => `  ${name}`).join("\n")}` : `No models found in ${ctx.env}.`);
+  } catch (error) { printError(error); }
+}
+
+async function inspectSchema(model: string, options: Options) {
+  try {
+    const ctx = await withServer(options);
+    const schema = safeSchema(await getSchema(ctx, model));
+    if (options.json) output(schema, true);
+    else output(`${schema.modelName || model} schema (${ctx.env}):\n${schema.fields.map((field: any) => `  ${field.name}: ${field.type}${field.required ? " (required)" : ""}${field.sensitive ? " (sensitive)" : ""}`).join("\n")}`);
+  } catch (error) { printError(error); }
+}
+
+async function dataList(model: string, options: Options & { page?: string; pageSize?: string; sort?: string; projection?: string }) {
+  try {
+    const ctx = await withServer(options);
+    const page = Number(options.page || 1);
+    const pageSize = Number(options.pageSize || 20);
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) throw new Error("--page must be >= 1 and --page-size must be between 1 and 1000.");
+    const schema = await getSchema(ctx, model);
+    const projection = options.projection?.split(",").map((field) => scopedField(field.trim())).filter(Boolean);
+    const data = await queryDocuments(ctx, model, { page, pageSize, sort: scopedSort(parseSort(options.sort)), projection });
+    const docs = (data.documents || []).map((doc: any) => redactDocument(doc, schema));
+    const result = { model, env: ctx.env, documents: docs, pagination: data.pagination };
+    if (options.json) output(result, true);
+    else output(`${model} (${ctx.env}) — ${data.pagination?.total ?? docs.length} record(s), page ${page}/${data.pagination?.totalPages ?? 1}\n${docs.map((doc: any) => `  Mongo _id: ${doc._id ?? "—"} | BE data.id: ${doc.data?.id ?? "—"}\n  ${JSON.stringify(doc.data ?? doc)}`).join("\n") || "  No records found."}`);
+  } catch (error) { printError(error); }
+}
+
+async function dataGet(model: string, id: string, options: Options & { idType?: string }) {
+  try {
+    const ctx = await withServer(options);
+    const schema = await getSchema(ctx, model);
+    const isMongoId = /^[a-f\d]{24}$/i.test(id);
+    const idType = options.idType || (isMongoId ? "auto" : "data");
+    if (!["auto", "mongo", "data"].includes(idType)) throw new Error("--id-type must be auto, mongo, or data.");
+    let mongoDoc: any;
+    if (idType === "mongo" || (idType === "auto" && isMongoId)) {
+      try {
+        const response = await request<ApiResponse>(ctx, `/api/database-explorer/collections/modelData/${encodeURIComponent(id)}?${queryString(ctx)}`);
+        const doc = response.data?.document;
+        // The backend detail endpoint looks up by _id without applying server/env/model filters; never display an out-of-scope result.
+        if (doc && doc._id && String(doc._id) === id && doc.modelName === model && doc.serverId === ctx.serverId && doc.env === ctx.env) mongoDoc = doc;
+        else if (idType === "mongo") throw new Error(`MongoDB _id was not found for ${model} in the selected server/environment.`);
+      } catch (error: any) {
+        if (idType === "mongo" || !/not found/i.test(error?.message || "")) throw error;
+      }
+    }
+    let logicalDoc: any;
+    if (idType === "data" || idType === "auto") {
+      const data = await queryDocuments(ctx, model, { filter: { "data.id": id }, page: 1, pageSize: 2 });
+      const matches = data.documents || [];
+      if (matches.length > 1) throw new Error("More than one record matched BE Studio data.id.");
+      logicalDoc = matches[0];
+    }
+    if (mongoDoc && logicalDoc && String(mongoDoc._id) !== String(logicalDoc._id)) throw new Error("This value matches both MongoDB _id and BE Studio data.id. Specify --id-type mongo or --id-type data.");
+    const doc = mongoDoc || logicalDoc;
+    if (!doc) throw new Error(`No ${model} record matched that ID in ${ctx.env}.`);
+    const safe = redactDocument(doc, schema);
+    if (options.json) output({ model, env: ctx.env, idType: mongoDoc ? "mongo" : "data", document: safe }, true);
+    else output(`${model} record (${ctx.env})\n  Mongo _id: ${safe._id ?? "—"}\n  BE data.id: ${safe.data?.id ?? "—"}\n${JSON.stringify(safe.data ?? safe, null, 2)}`);
+  } catch (error) { printError(error); }
+}
+
+async function dataQuery(model: string, options: Options & { filter?: string; sort?: string; projection?: string; page?: string; pageSize?: string }) {
+  try {
+    const ctx = await withServer(options);
+    const schema = await getSchema(ctx, model);
+    const page = Number(options.page || 1);
+    const pageSize = Number(options.pageSize || 20);
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) throw new Error("--page must be >= 1 and --page-size must be between 1 and 1000.");
+    const filter = parseJsonOption(options.filter, "filter");
+    const projection = options.projection?.split(",").map((field) => scopedField(field.trim())).filter(Boolean);
+    const data = await queryDocuments(ctx, model, { filter: filter ? scopedFilter(filter) : undefined, sort: scopedSort(parseSort(options.sort)), projection, page, pageSize });
+    const result = { model, env: ctx.env, documents: (data.documents || []).map((doc: any) => redactDocument(doc, schema)), pagination: data.pagination };
+    if (options.json) output(result, true);
+    else output(`${model} query (${ctx.env}) — ${data.pagination?.total ?? result.documents.length} record(s)\n${result.documents.map((doc: any) => `  Mongo _id: ${doc._id ?? "—"} | BE data.id: ${doc.data?.id ?? "—"}\n  ${JSON.stringify(doc.data ?? doc)}`).join("\n") || "  No records found."}`);
+  } catch (error) { printError(error); }
+}
+
+function sharedOptions(command: Command) {
+  return command.option("--server <id-or-name>", "Target server ID or accessible server name")
+    .option("--env <environment>", "Environment on the selected target: dev, staging, or prod (default: BESTUDIO_ENV or dev)")
+    .option("--local", "Target local BE Studio at http://localhost:3000")
+    .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
+    .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
+    .option("--json", "Print structured JSON output");
+}
+
+export const dataExplorationCommand = new Command("inspect")
+  .description("Inspect live models and data (read-only)")
+  .addHelpText("after", `
+Examples:
+  bestudio inspect models --server my-server
+  bestudio inspect schema User --server my-server --env dev
+`);
+
+sharedOptions(dataExplorationCommand.command("models").description("List live models"))
+  .action(inspectModels);
+
+sharedOptions(dataExplorationCommand.command("schema <model>").description("Show a live model schema"))
+  .action(inspectSchema);
+
+const dataCommand = new Command("data")
+  .description("Read live model records (read-only)")
+  .addHelpText("after", `
+Examples:
+  bestudio data list User --server my-server --env dev
+  bestudio data query User --filter '{"active":true}' --server my-server
+`);
+const listCommand = sharedOptions(dataCommand.command("list <model>").description("List model records"));
+listCommand.option("--page <number>", "Page number", "1").option("--page-size <number>", "Records per page (max 1000)", "20").option("--sort <field:direction,...>", "Sort fields, for example createdAt:desc").option("--projection <fields>", "Comma-separated fields to include").action(dataList);
+const getCommand = sharedOptions(dataCommand.command("get <model> <id>").description("Get a record by MongoDB _id or BE Studio data.id"));
+getCommand.option("--id-type <type>", "ID interpretation: auto, mongo, or data", "auto").action(dataGet);
+const queryCommand = sharedOptions(dataCommand.command("query <model>").description("Query model records"));
+queryCommand.option("--filter <json>", "Mongo-style JSON filter").option("--sort <field:direction,...>", "Sort fields, for example createdAt:desc").option("--projection <fields>", "Comma-separated fields to include").option("--page <number>", "Page number", "1").option("--page-size <number>", "Records per page (max 1000)", "20").action(dataQuery);
+
+// Register as a sibling command: `bestudio data ...`.
+export const liveDataCommand = dataCommand;
