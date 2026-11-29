@@ -12,7 +12,7 @@ BE Studio projelerini yönetmek için komut satırı aracı.
 Paket yayımlandığında CLI'ı global kur:
 
 ```bash
-npm install -g backant
+npm install -g backant-cli
 ```
 
 ## Kurulum

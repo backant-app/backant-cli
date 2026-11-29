@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
-if (packageJson.name !== "backant" || packageJson.bin?.backant !== "bin/backant.js" || "bestudio" in packageJson.bin) {
+if (packageJson.name !== "backant-cli" || packageJson.bin?.backant !== "bin/backant.js" || "bestudio" in packageJson.bin) {
   throw new Error("Expected package name and binary configuration for the backant command only.");
 }
 

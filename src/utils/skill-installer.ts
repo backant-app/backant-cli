@@ -16,7 +16,7 @@ function findCliPackageRoot(startDirectory: string): string {
     const packageJsonPath = path.join(directory, "package.json");
     try {
       const metadata = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as { name?: unknown };
-      if (metadata.name === "backant") return directory;
+      if (metadata.name === "backant-cli") return directory;
     } catch {
       // Keep walking until the CLI package root is found.
     }
