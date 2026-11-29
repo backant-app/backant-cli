@@ -1,4 +1,4 @@
-name: Publish BE Studio CLI
+name: Publish Backant CLI
 
 on:
   push:

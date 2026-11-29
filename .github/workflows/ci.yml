@@ -1,4 +1,4 @@
-name: BE Studio CLI CI
+name: Backant CLI CI
 
 on:
   push:

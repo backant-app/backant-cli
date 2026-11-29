@@ -8,7 +8,7 @@ const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = findCliPackageRoot(moduleDirectory);
 const skillDirectory = path.join(packageRoot, "skills", "bestudio");
 const entrypointPath = path.join(skillDirectory, "project-entrypoint.md");
-const markerPattern = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)<!-- managed-by: bestudio-cli \| version: ([^ |]+) \| sha256: ([a-f0-9]{64}) -->\r?\n/;
+const markerPattern = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)<!-- managed-by: backant \| version: ([^ |]+) \| sha256: ([a-f0-9]{64}) -->\r?\n/;
 
 function findCliPackageRoot(startDirectory: string): string {
   let directory = startDirectory;
@@ -16,7 +16,7 @@ function findCliPackageRoot(startDirectory: string): string {
     const packageJsonPath = path.join(directory, "package.json");
     try {
       const metadata = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as { name?: unknown };
-      if (metadata.name === "be-studio-cli") return directory;
+      if (metadata.name === "backant") return directory;
     } catch {
       // Keep walking until the CLI package root is found.
     }
@@ -52,7 +52,7 @@ function renderEntrypoint(): string {
     throw new Error("The Backant project skill entrypoint must start with YAML frontmatter");
   }
   const [, frontmatter, body] = frontmatterMatch;
-  const marker = `<!-- managed-by: bestudio-cli | version: ${getCliVersion()} | sha256: ${sha256(`${frontmatter}${body}`)} -->`;
+  const marker = `<!-- managed-by: backant | version: ${getCliVersion()} | sha256: ${sha256(`${frontmatter}${body}`)} -->`;
   return `${frontmatter}${marker}\n${body}`;
 }
 
@@ -160,6 +160,6 @@ export function getProjectSkillVersionInfo(projectDirectory: string): string[] {
   }
 
   return [...installedVersions].map((version) =>
-    `Local skill version (${version}) differs from CLI (${currentVersion}). Run 'bestudio skill sync' to update.`
+    `Local skill version (${version}) differs from CLI (${currentVersion}). Run 'backant skill sync' to update.`
   );
 }

@@ -9,7 +9,7 @@ import { cleanupTempDir, createTempDir, startMockServer, type MockServerHandle }
 const execFileAsync = promisify(execFile);
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliRoot = path.resolve(dirname, "../..");
-const bin = path.join(cliRoot, "bin", "bestudio.js");
+const bin = path.join(cliRoot, "bin", "backant.js");
 
 describe("logs CLI commands", () => {
   const temporary: string[] = [];

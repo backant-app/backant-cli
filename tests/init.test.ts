@@ -13,7 +13,7 @@ import { cleanupTempDir, createTempDir, writeText } from "./helpers/fixture-buil
 const testFile = fileURLToPath(import.meta.url);
 const testDirectory = path.dirname(testFile);
 const projectRoot = path.resolve(testDirectory, "../..");
-const cliPath = path.join(projectRoot, "bin", "bestudio.js");
+const cliPath = path.join(projectRoot, "bin", "backant.js");
 
 function runInit(workingDirectory: string, name: string): string {
   return execFileSync("node", [cliPath, "init", name], {
@@ -26,7 +26,7 @@ function countOccurrences(value: string, needle: string): number {
   return value.split(needle).length - 1;
 }
 
-describe("bestudio init agent instructions", () => {
+describe("backant init agent instructions", () => {
   const temporaryDirectories: string[] = [];
 
   function makeTemp(): string {
@@ -54,8 +54,8 @@ describe("bestudio init agent instructions", () => {
     assert.ok(fs.existsSync(path.join(target, "routes", "hello", "action.ts")));
     for (const root of [".agents/skills/bestudio", ".claude/skills/bestudio"]) {
       const entrypoint = fs.readFileSync(path.join(target, root, "SKILL.md"), "utf8");
-      assert.ok(entrypoint.includes("bestudio skill show"));
-      assert.ok(entrypoint.includes("bestudio skill show --ref project-definitions"));
+      assert.ok(entrypoint.includes("backant skill show"));
+      assert.ok(entrypoint.includes("backant skill show --ref project-definitions"));
       assert.ok(!fs.existsSync(path.join(target, root, "references")));
     }
     assert.equal(

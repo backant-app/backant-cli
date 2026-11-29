@@ -79,9 +79,9 @@ const logsCommand = new Command("logs")
   .description("Inspect stored action execution logs (read-only)")
   .addHelpText("after", `
 Examples:
-  bestudio logs list --server my-server --env dev
-  bestudio logs list --errors --since 24h --server my-server
-  bestudio logs get <executionId> --server my-server
+  backant logs list --server my-server --env dev
+  backant logs list --errors --since 24h --server my-server
+  backant logs get <executionId> --server my-server
 `);
 const listCommand = sharedOptions(logsCommand.command("list").description("List execution logs"));
 listCommand.option("--since <duration>", "Time window: 30m, 1h, 24h, 7d, 30d")

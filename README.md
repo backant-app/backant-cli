@@ -1,4 +1,4 @@
-# BE Studio CLI
+# Backant CLI
 
 BE Studio projelerini yönetmek için komut satırı aracı.
 
@@ -12,7 +12,7 @@ BE Studio projelerini yönetmek için komut satırı aracı.
 Paket yayımlandığında CLI'ı global kur:
 
 ```bash
-npm install -g be-studio-cli
+npm install -g backant
 ```
 
 ## Kurulum
@@ -21,7 +21,7 @@ npm install -g be-studio-cli
 
 ```bash
 git clone <repository-url>
-cd be-studio-cli
+cd backant-cli
 ```
 
 ### 2. Bağımlılıkları Yükleyin
@@ -42,7 +42,7 @@ npm run build
 npm link
 ```
 
-Bu komut, `bestudio` komutunu sisteminizde global olarak kullanılabilir hale getirir.
+Bu komut, `backant` komutunu sisteminizde global olarak kullanılabilir hale getirir.
 
 **Alternatif:** Tek komutla kurulum:
 
@@ -57,7 +57,7 @@ Bu komut hem build hem de link işlemini yapar.
 Kurulumun başarılı olduğunu kontrol etmek için:
 
 ```bash
-bestudio --version
+backant --version
 ```
 
 Çıktı: `0.1.0` şeklinde bir versiyon numarası göstermelidir.
@@ -67,7 +67,7 @@ bestudio --version
 ### Yeni Proje Oluşturma
 
 ```bash
-bestudio init <proje-adi>
+backant init <proje-adi>
 ```
 
 Bu komut, belirtilen isimde yeni bir BE Studio projesi oluşturur ve temel yapıyı hazırlar.
@@ -76,14 +76,14 @@ Bu komut, belirtilen isimde yeni bir BE Studio projesi oluşturur ve temel yapı
 Agent'ın kullanacağı güncel Backant çalışma rehberini görmek için:
 
 ```bash
-bestudio skill show
-bestudio skill show --ref project-definitions
+backant skill show
+backant skill show --ref project-definitions
 ```
 
 Projedeki CLI tarafından yönetilen agent yönergelerini güncellemek için:
 
 ```bash
-bestudio skill sync
+backant skill sync
 ```
 
 Kullanıcı tarafından düzenlenmiş yönergeler korunur ve `--force` verilmedikçe değiştirilmez.
@@ -91,7 +91,7 @@ Kullanıcı tarafından düzenlenmiş yönergeler korunur ve `--force` verilmedi
 ### Proje Doğrulama
 
 ```bash
-bestudio validate
+backant validate
 ```
 
 Projenizin yapısını ve dosyalarını doğrular.
@@ -101,7 +101,7 @@ Projenizin yapısını ve dosyalarını doğrular.
 Cloud'a bağlanmak için:
 
 ```bash
-bestudio login
+backant login
 ```
 
 Varsayılan hedef BE Studio Cloud'dur (`https://api.backant.app`). Cloud ve lokal giriş bilgileri birbirinden bağımsız saklanır.
@@ -109,15 +109,15 @@ Varsayılan hedef BE Studio Cloud'dur (`https://api.backant.app`). Cloud ve loka
 Lokal backend'e bir kez giriş yap:
 
 ```bash
-bestudio login --local
-bestudio push --local
+backant login --local
+backant push --local
 ```
 
 Cloud'a gitmek için varsayılan hedefi kullan; tekrar login gerekmez:
 
 ```bash
-bestudio login
-bestudio push --env dev
+backant login
+backant push --env dev
 ```
 
 `--local` sunucu hedefini seçer. `--env` ise seçilen sunucudaki uygulama ortamını seçer.
@@ -127,13 +127,13 @@ bestudio push --env dev
 Projenizin snapshot'ını oluşturur:
 
 ```bash
-bestudio snapshot
+backant snapshot
 ```
 
 Özel bir çıktı dosyası belirtmek için:
 
 ```bash
-bestudio snapshot --out snapshot.json
+backant snapshot --out snapshot.json
 ```
 
 ### Push (Yükleme)
@@ -141,13 +141,13 @@ bestudio snapshot --out snapshot.json
 Projenizi backend'e yükler:
 
 ```bash
-bestudio push
+backant push
 ```
 
 Canonical format kontrolünü atlamak için:
 
 ```bash
-bestudio push --force
+backant push --force
 ```
 
 ### Pull (İndirme)
@@ -155,16 +155,16 @@ bestudio push --force
 Backend'den projeyi indirir:
 
 ```bash
-bestudio pull
+backant pull
 ```
 
 Belirli bir domain'i indirmek için:
 
 ```bash
-bestudio pull routes
-bestudio pull actions
-bestudio pull jobs
-bestudio pull models
+backant pull routes
+backant pull actions
+backant pull jobs
+backant pull models
 ```
 
 ### Format
@@ -172,36 +172,36 @@ bestudio pull models
 Proje dosyalarını canonical formata dönüştürür:
 
 ```bash
-bestudio format
+backant format
 ```
 
 Belirli bir domain'i formatlamak için:
 
 ```bash
-bestudio format routes
-bestudio format actions
-bestudio format jobs
-bestudio format models
+backant format routes
+backant format actions
+backant format jobs
+backant format models
 ```
 
 ## Komutlar Özeti
 
 | Komut | Açıklama |
 |-------|----------|
-| `bestudio init <name>` | Yeni proje oluştur |
-| `bestudio validate` | Projeyi doğrula |
-| `bestudio login [--local]` | Cloud'a veya `--local` ile lokal BE Studio'ya giriş yap |
-| `bestudio snapshot [--out <file>]` | Snapshot oluştur |
-| `bestudio push [options]` | Projeyi Cloud'a veya `--local` hedefe yükle |
-| `bestudio pull [options] [domain]` | Backend'den projeyi indir |
-| `bestudio format [domain]` | Dosyaları formatla |
-| `bestudio inspect` | Canlı model yapılarını ve verileri incele |
-| `bestudio data` | Canlı model kayıtlarını oku |
-| `bestudio logs` | Action çalıştırma loglarını oku |
-| `bestudio auth` | Uygulama authentication/access ayarlarını yönet |
-| `bestudio secrets` | Şifreli server environment secret'larını yönet |
-| `bestudio skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
-| `bestudio skill sync [--force]` | Proje agent yönergelerini kur veya güncelle |
+| `backant init <name>` | Yeni proje oluştur |
+| `backant validate` | Projeyi doğrula |
+| `backant login [--local]` | Cloud'a veya `--local` ile lokal BE Studio'ya giriş yap |
+| `backant snapshot [--out <file>]` | Snapshot oluştur |
+| `backant push [options]` | Projeyi Cloud'a veya `--local` hedefe yükle |
+| `backant pull [options] [domain]` | Backend'den projeyi indir |
+| `backant format [domain]` | Dosyaları formatla |
+| `backant inspect` | Canlı model yapılarını ve verileri incele |
+| `backant data` | Canlı model kayıtlarını oku |
+| `backant logs` | Action çalıştırma loglarını oku |
+| `backant auth` | Uygulama authentication/access ayarlarını yönet |
+| `backant secrets` | Şifreli server environment secret'larını yönet |
+| `backant skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
+| `backant skill sync [--force]` | Proje agent yönergelerini kur veya güncelle |
 
 ## CLI yayınlama (maintainer)
 
@@ -231,13 +231,13 @@ proje-adi/
 
 ## Sorun Giderme
 
-### `bestudio: command not found` hatası
+### `backant: command not found` hatası
 
 CLI'nin düzgün kurulmadığını gösterir. Şu adımları deneyin:
 
 1. `npm run link` komutunu tekrar çalıştırın
 2. Terminal'i yeniden başlatın
-3. `which bestudio` komutu ile kurulum yolunu kontrol edin
+3. `which backant` komutu ile kurulum yolunu kontrol edin
 
 ### Build hataları
 

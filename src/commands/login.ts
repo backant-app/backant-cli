@@ -184,8 +184,8 @@ export const loginCommandDefinition = new Command("login")
   .option("--url <url>", "API URL for a custom BE Studio instance")
   .addHelpText("after", `
 Examples:
-  bestudio login
-  bestudio login --local
+  backant login
+  backant login --local
 
 Cloud and local credentials are saved separately. Each target requires a
 one-time login. Use --local on later commands to select the local target.

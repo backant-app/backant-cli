@@ -137,7 +137,7 @@ export async function pullCommand(
 
   if (!snapshotFile || !snapshotFile.serverId) {
     console.error("✖ No snapshot file found or missing serverId");
-    console.error("  Run `bestudio push` first to create snapshot");
+    console.error("  Run `backant push` first to create snapshot");
     process.exit(1);
   }
 
@@ -267,8 +267,8 @@ export const pullCommandDefinition = new Command("pull")
   .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
   .addHelpText("after", `
 Examples:
-  bestudio pull
-  bestudio pull flows --env dev
-  bestudio pull flows --local --env dev
+  backant pull
+  backant pull flows --env dev
+  backant pull flows --local --env dev
 `)
   .action((domain, options) => pullCommand(domain, options));

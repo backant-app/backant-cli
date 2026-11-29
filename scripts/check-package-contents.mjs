@@ -1,4 +1,13 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
+if (packageJson.name !== "backant" || packageJson.bin?.backant !== "bin/backant.js" || "bestudio" in packageJson.bin) {
+  throw new Error("Expected package name and binary configuration for the backant command only.");
+}
 
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const pack = spawnSync(npmCommand, ["pack", "--dry-run", "--json"], {
@@ -20,7 +29,7 @@ try {
 const packedFiles = new Set(packageInfo.files.map((file) => file.path));
 const requiredFiles = [
   "README.md",
-  "bin/bestudio.js",
+  "bin/backant.js",
   "dist/index.js",
   "dist/commands/skill.js",
   "dist/utils/skill-installer.js",

@@ -47,7 +47,7 @@ const syncCommand = new Command("sync")
       if (result.updated.length) console.log(`✔ Updated: ${result.updated.join(", ")}`);
       if (result.unchanged.length) console.log(`✔ Already current: ${result.unchanged.join(", ")}`);
       for (const skipped of result.skipped) {
-        console.warn(`⚠ Skipped ${skipped}. Use "bestudio skill sync --force" to replace an existing regular file.`);
+        console.warn(`⚠ Skipped ${skipped}. Use "backant skill sync --force" to replace an existing regular file.`);
       }
       if (!result.created.length && !result.updated.length && !result.unchanged.length && !result.skipped.length) {
         console.log("✔ No project skill files found to sync.");

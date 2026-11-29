@@ -14,7 +14,7 @@ import { cleanupTempDir, createTempDir } from "./helpers/fixture-builder.js";
 const testFile = fileURLToPath(import.meta.url);
 const testDirectory = path.dirname(testFile);
 const projectRoot = path.resolve(testDirectory, "../..");
-const cliPath = path.join(projectRoot, "bin", "bestudio.js");
+const cliPath = path.join(projectRoot, "bin", "backant.js");
 const skillDirectory = path.join(projectRoot, "skills", "bestudio");
 const temporaryDirectories: string[] = [];
 
@@ -32,7 +32,7 @@ after(() => {
   while (temporaryDirectories.length > 0) cleanupTempDir(temporaryDirectories.pop()!);
 });
 
-describe("bestudio skill commands", () => {
+describe("backant skill commands", () => {
   it("prints bundled documents from outside the CLI installation directory", () => {
     const cwd = makeTemp();
     const main = execFileSync("node", [cliPath, "skill", "show"], {
@@ -68,7 +68,7 @@ describe("bestudio skill commands", () => {
     for (const relativePath of managedPaths) {
       const contents = fs.readFileSync(path.join(project, relativePath), "utf8");
       assert.match(contents, /^---\nname: bestudio/);
-      assert.match(contents, new RegExp(`managed-by: bestudio-cli \\| version: ${getCliVersion()} \\| sha256: [a-f0-9]{64}`));
+      assert.match(contents, new RegExp(`managed-by: backant \\| version: ${getCliVersion()} \\| sha256: [a-f0-9]{64}`));
     }
 
     const repeated = installProjectSkills(project);
@@ -106,7 +106,7 @@ describe("bestudio skill commands", () => {
 
     const info = getProjectSkillVersionInfo(project);
     assert.deepEqual(info, [
-      `Local skill version (0.0.0) differs from CLI (${getCliVersion()}). Run 'bestudio skill sync' to update.`,
+      `Local skill version (0.0.0) differs from CLI (${getCliVersion()}). Run 'backant skill sync' to update.`,
     ]);
 
     fs.writeFileSync(path.join(project, "bestudio.config.json"), JSON.stringify({

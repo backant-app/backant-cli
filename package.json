@@ -1,12 +1,12 @@
 {
-  "name": "be-studio-cli",
+  "name": "backant",
   "version": "0.1.0",
   "description": "Command-line tooling for developing and deploying BE Studio projects.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/frknrhn/be-studio-cli.git"
+    "url": "git+https://github.com/frknrhn/backant-cli.git"
   },
-  "homepage": "https://github.com/frknrhn/be-studio-cli#readme",
+  "homepage": "https://github.com/frknrhn/backant-cli#readme",
   "keywords": ["backant", "be-studio", "backend", "cli"],
   "type": "module",
   "engines": {
@@ -14,7 +14,7 @@
   },
   "files": ["dist", "bin", "skills"],
   "bin": {
-    "bestudio": "bin/bestudio.js"
+    "backant": "bin/backant.js"
   },
   "scripts": {
     "build": "tsc",

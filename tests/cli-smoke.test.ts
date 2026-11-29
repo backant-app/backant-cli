@@ -19,9 +19,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 // From dist-test/tests/cli-smoke.test.js -> project root is ../..
 const CLI_ROOT = path.resolve(__dirname, "../..");
-const BIN_PATH = path.join(CLI_ROOT, "bin", "bestudio.js");
+const BIN_PATH = path.join(CLI_ROOT, "bin", "backant.js");
 
-describe("cli-smoke (compiled bin/bestudio.js)", () => {
+describe("cli-smoke (compiled bin/backant.js)", () => {
   const tempDirs: string[] = [];
   const servers: MockServerHandle[] = [];
 
@@ -56,7 +56,8 @@ describe("cli-smoke (compiled bin/bestudio.js)", () => {
       env: isolatedEnv,
       encoding: "utf-8",
     });
-    assert.match(helpOut, /BE Studio CLI/);
+    assert.match(helpOut, /Usage: backant/);
+    assert.match(helpOut, /Backant CLI/);
     assert.match(helpOut, /validate/);
     assert.match(helpOut, /snapshot/);
     assert.match(helpOut, /push/);

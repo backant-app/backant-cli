@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(scriptDirectory, "..");
-const cliPath = path.join(projectRoot, "bin", "bestudio.js");
+const cliPath = path.join(projectRoot, "bin", "backant.js");
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "bestudio-golden-"));
 
 function runCli(projectDirectory, ...args) {

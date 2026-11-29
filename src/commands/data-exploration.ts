@@ -291,8 +291,8 @@ export const dataExplorationCommand = new Command("inspect")
   .description("Inspect live models and data (read-only)")
   .addHelpText("after", `
 Examples:
-  bestudio inspect models --server my-server
-  bestudio inspect schema User --server my-server --env dev
+  backant inspect models --server my-server
+  backant inspect schema User --server my-server --env dev
 `);
 
 sharedOptions(dataExplorationCommand.command("models").description("List live models"))
@@ -305,8 +305,8 @@ const dataCommand = new Command("data")
   .description("Read live model records (read-only)")
   .addHelpText("after", `
 Examples:
-  bestudio data list User --server my-server --env dev
-  bestudio data query User --filter '{"active":true}' --server my-server
+  backant data list User --server my-server --env dev
+  backant data query User --filter '{"active":true}' --server my-server
 `);
 const listCommand = sharedOptions(dataCommand.command("list <model>").description("List model records"));
 listCommand.option("--page <number>", "Page number", "1").option("--page-size <number>", "Records per page (max 1000)", "20").option("--sort <field:direction,...>", "Sort fields, for example createdAt:desc").option("--projection <fields>", "Comma-separated fields to include").action(dataList);
@@ -315,5 +315,5 @@ getCommand.option("--id-type <type>", "ID interpretation: auto, mongo, or data",
 const queryCommand = sharedOptions(dataCommand.command("query <model>").description("Query model records"));
 queryCommand.option("--filter <json>", "Mongo-style JSON filter").option("--sort <field:direction,...>", "Sort fields, for example createdAt:desc").option("--projection <fields>", "Comma-separated fields to include").option("--page <number>", "Page number", "1").option("--page-size <number>", "Records per page (max 1000)", "20").action(dataQuery);
 
-// Register as a sibling command: `bestudio data ...`.
+// Register as a sibling command: `backant data ...`.
 export const liveDataCommand = dataCommand;

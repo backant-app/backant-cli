@@ -98,7 +98,7 @@ export const formatCommandDefinition = new Command("format")
   )
   .addHelpText("after", `
 Examples:
-  bestudio format
-  bestudio format models
+  backant format
+  backant format models
 `)
   .action(formatCommand);

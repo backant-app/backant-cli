@@ -1,6 +1,6 @@
 # Model and Flow definitions
 
-Use this reference only when the task changes a model or Flow. Prefer valid examples already present in the project; `bestudio validate` is the final structural check.
+Use this reference only when the task changes a model or Flow. Prefer valid examples already present in the project; `backant validate` is the final structural check.
 
 ## Models
 
@@ -21,4 +21,4 @@ Use this reference only when the task changes a model or Flow. Prefer valid exam
 - An `action` needs non-empty code using the `(ctx, input)` signature. The Flow runtime exposes model operations through `ctx.models`.
 - An `if` node needs a non-empty `condition` and a valid `then` reference; `else` is optional.
 
-For less common node types, inspect a working project example and the detailed errors from `bestudio validate`. Do not infer runtime behavior from structural validity alone.
+For less common node types, inspect a working project example and the detailed errors from `backant validate`. Do not infer runtime behavior from structural validity alone.

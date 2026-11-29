@@ -985,9 +985,9 @@ export const pushCommandDefinition = new Command("push")
   .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
   .addHelpText("after", `
 Examples:
-  bestudio validate
-  bestudio push --env dev
-  bestudio push --local --env dev
+  backant validate
+  backant push --env dev
+  backant push --local --env dev
 
 Cloud is the default target. --local selects the local BE Studio server;
 --env selects dev, staging, or prod within the selected server.

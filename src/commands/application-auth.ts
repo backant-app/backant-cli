@@ -89,7 +89,7 @@ auth.command("add <template>").description("Enable an application auth template 
         ...(rank[selected] >= 3 && { customPolicies: existing.customPolicies ?? {} }),
       };
       writeConfig(config);
-      console.log(`✔ ${selected} profile applied to bestudio.config.json. Existing auth settings were preserved; run bestudio validate, snapshot, then push.`);
+      console.log(`✔ ${selected} profile applied to bestudio.config.json. Existing auth settings were preserved; run backant validate, snapshot, then push.`);
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
@@ -109,7 +109,7 @@ roles.command("add <name>").description("Add a role to the project configuration
   .action((name: string, options: { permissions?: string }) => {
     try {
       const config = readConfig();
-      if (!config.applicationAuth?.enabled) throw new Error("Enable application auth first with bestudio auth add.");
+      if (!config.applicationAuth?.enabled) throw new Error("Enable application auth first with backant auth add.");
       const all = Array.isArray(config.applicationAuth.roles) ? config.applicationAuth.roles : [];
       if (all.some((role: any) => String(role.name).toLowerCase() === name.toLowerCase())) throw new Error(`Role ${name} already exists.`);
       all.push({ name, permissions: csv(options.permissions) });
@@ -219,7 +219,7 @@ auth.command("email").description("Configure application auth email delivery")
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.from) || /[\r\n]/.test(options.from)) throw new Error("Sender must be a valid email address.");
       if (options.provider === "smtp" && !options.smtpHost) throw new Error("--smtp-host is required for SMTP.");
       const project = readConfig();
-      if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with bestudio auth add.");
+      if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with backant auth add.");
       const servicesDir = path.join(process.cwd(), "services");
       fs.mkdirSync(servicesDir, { recursive: true });
       const providerConfig = options.provider === "resend"
@@ -228,7 +228,7 @@ auth.command("email").description("Configure application auth email delivery")
       fs.writeFileSync(path.join(servicesDir, "email.json"), JSON.stringify({ enabled: true, defaultProvider: options.provider, providers: { [options.provider]: providerConfig } }, null, 2) + "\n");
       project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
       writeConfig(project);
-      console.log(options.provider + " email configured. Set credentials with bestudio secrets set; run validate and push.");
+      console.log(options.provider + " email configured. Set credentials with backant secrets set; run validate and push.");
       console.log("Secrets are supplied from environment variables and the CLI never prints their values.");
     } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
   });

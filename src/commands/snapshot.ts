@@ -475,6 +475,6 @@ export const snapshotCommand = new Command("snapshot")
   .description("Generate BE Studio project snapshot")
   .addHelpText("after", `
 Example:
-  bestudio snapshot --out .bestudio/snapshot.json
+  backant snapshot --out .bestudio/snapshot.json
 `)
   .action(runSnapshot);

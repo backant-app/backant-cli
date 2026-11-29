@@ -135,7 +135,7 @@ export function resolveConnection(options: ConnectionOptions = {}) {
 
   if (!explicitToken && process.env.BESTUDIO_TOKEN?.trim()) {
     throw new Error(
-      "BESTUDIO_TOKEN is not used because tokens are scoped to an API URL. Run `bestudio login` for the selected target."
+      "BESTUDIO_TOKEN is not used because tokens are scoped to an API URL. Run `backant login` for the selected target."
     );
   }
 
@@ -143,7 +143,7 @@ export function resolveConnection(options: ConnectionOptions = {}) {
   const accessToken = explicitToken || auth?.accessToken;
   if (!accessToken) {
     throw new Error(
-      `Not logged in to ${options.local ? "local" : options.url ? "custom API target" : "BE Studio Cloud"}. Run \`bestudio login${options.local ? " --local" : options.url ? ` --url ${options.url}` : ""}\` first.`
+      `Not logged in to ${options.local ? "local" : options.url ? "custom API target" : "BE Studio Cloud"}. Run \`backant login${options.local ? " --local" : options.url ? ` --url ${options.url}` : ""}\` first.`
     );
   }
 

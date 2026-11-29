@@ -1,16 +1,16 @@
 ---
 name: bestudio
-description: Use when creating, inspecting, validating, or deploying a BE Studio (Backant) project with the bestudio CLI.
+description: Use when creating, inspecting, validating, or deploying a BE Studio (Backant) project with the backant CLI.
 ---
 
 # Work with Backant projects
 
-Backant is a backend platform whose project definitions can be managed as files and deployed with the `bestudio` CLI. Follow the project’s existing structure and let the CLI validate changes before reporting them complete.
+Backant is a backend platform whose project definitions can be managed as files and deployed with the `backant` CLI. Follow the project’s existing structure and let the CLI validate changes before reporting them complete.
 
 ## Discover before changing
 
 - Read the project’s `AGENTS.md` and `bestudio.config.json`, then inspect the files related to the requested change.
-- Start with `bestudio --help`; use `bestudio <command> --help` before relying on unfamiliar arguments or options.
+- Start with `backant --help`; use `backant <command> --help` before relying on unfamiliar arguments or options.
 - The installed CLI is authoritative for available commands. Do not assume a command exists because another platform has it.
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.
 
@@ -23,7 +23,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Validate in a closed loop
 
-1. Run `bestudio validate` after making project definition changes.
+1. Run `backant validate` after making project definition changes.
 2. If it reports errors, inspect the named file and message, fix the cause, and run validation again.
 3. Continue until validation succeeds. Report any remaining warning or limitation accurately.
 4. Do not claim the project is valid based only on successfully writing files.
@@ -32,5 +32,5 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 - Confirm the requested target environment before deployment. `--env` selects the environment; it does not select the server.
 - Do not push unless the user asks to deploy or push. Never target production unless the user explicitly requests it.
-- The CLI defaults to BE Studio Cloud. Check `bestudio push --help` for the current options before pushing.
+- The CLI defaults to BE Studio Cloud. Check `backant push --help` for the current options before pushing.
 - After an explicitly requested push, report the selected environment and the CLI result.

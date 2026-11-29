@@ -12,9 +12,9 @@ const BACKANT_AGENTS_SECTION = `${BACKANT_AGENTS_START}
 - Inspect bestudio.config.json and the existing project files before making changes.
 - Use the installed Backant skill in .agents/skills/bestudio/ or .claude/skills/bestudio/ when available; rely on CLI help and validate for the installed version's actual behavior.
 - Follow the project's existing Backant file structure and supported definitions.
-- Run bestudio validate after changing project definitions.
+- Run backant validate after changing project definitions.
 - Check the target before pushing: Cloud is the default; use --local only for a local Backant instance. --env selects the environment on that target.
-- Use bestudio <command> --help to check current CLI commands and options.
+- Use backant <command> --help to check current CLI commands and options.
 ${BACKANT_AGENTS_END}\n`;
 
 function writeFileIfMissing(filePath: string, contents: string): void {
@@ -115,7 +115,7 @@ export const initCommand = new Command("init")
   .argument("<name>", "project name")
   .addHelpText("after", `
 Example:
-  bestudio init my-backend
+  backant init my-backend
 `)
   .action((name: string) => {
     try {
