@@ -43,6 +43,39 @@ withServerTargetOptions(auth.command("inspect").description("Read application au
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
+withServerTargetOptions(auth.command("events").description("List recent application auth security events (platform login required)"))
+  .option("--limit <number>", "Page size (1–100)", "50")
+  .option("--offset <number>", "Zero-based offset", "0")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const limit = Number(options.limit);
+      const offset = Number(options.offset);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) {
+        throw new Error("limit must be 1–100 and offset must be non-negative.");
+      }
+      const ctx = await withServer(options);
+      const result = await request<any>(
+        ctx,
+        `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/events?limit=${limit}&offset=${offset}`,
+      );
+      if (options.json) {
+        console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, ...result.data }, null, 2));
+      } else {
+        const events = result.data?.events || [];
+        const total = result.data?.total ?? events.length;
+        console.log(`Application auth events — ${total} total (showing ${events.length})`);
+        for (const event of events) {
+          const meta = event.meta && Object.keys(event.meta).length > 0 ? `  ${JSON.stringify(event.meta)}` : "";
+          console.log(`${event.at}  ${event.type}${meta}`);
+        }
+      }
+    } catch (error: any) {
+      console.error(`✖ ${error.message}`);
+      process.exitCode = 1;
+    }
+  });
+
 withServerTargetOptions(auth.command("users").description("List application users without password or session fields"))
   .option("--limit <number>", "Page size (1–100)", "50")
   .option("--offset <number>", "Zero-based offset", "0")
