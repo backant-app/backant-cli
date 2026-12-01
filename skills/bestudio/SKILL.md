@@ -13,6 +13,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Start with `backant --help`; use `backant <command> --help` before relying on unfamiliar arguments or options.
 - The installed CLI is authoritative for available commands. Do not assume a command exists because another platform has it.
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.
+- For application auth templates, BYOP email, organizations, data/custom policies, and admin vs runtime APIs, use `references/auth-and-email.md` and `be-studio-backend/docs/application-user-management.md`.
 
 ## Make focused changes
 

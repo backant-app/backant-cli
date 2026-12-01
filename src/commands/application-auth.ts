@@ -208,35 +208,195 @@ auth.command("data-policy <model>")
 
 auth.command("email").description("Configure application auth email delivery")
   .command("configure")
-  .description("Configure the runtime email provider used for auth messages")
-  .requiredOption("--provider <provider>", "Email provider: resend or smtp")
+  .description("Configure the runtime email provider used for auth messages (BYOP — not platform SES)")
+  .requiredOption("--provider <provider>", "Email provider: resend, smtp, or ses")
   .requiredOption("--from <address>", "Verified sender address")
   .requiredOption("--public-base-url <url>", "Application frontend base URL")
   .option("--smtp-host <host>", "SMTP hostname (required for smtp)")
   .option("--smtp-port <port>", "SMTP port (default 587)")
   .option("--smtp-secure", "Use implicit TLS (typically port 465)")
+  .option("--aws-region <region>", "AWS region for customer SES (required for ses)")
+  .option("--from-name <name>", "Optional display name for SES From header")
+  .option("--configuration-set <name>", "Optional SES configuration set name")
   .option("--verification", "Enable email verification")
   .option("--password-reset", "Enable password reset email")
-  .action((options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; verification?: boolean; passwordReset?: boolean }) => {
+  .option("--magic-link", "Enable passwordless magic-link sign-in")
+  .action((options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; awsRegion?: string; fromName?: string; configurationSet?: string; verification?: boolean; passwordReset?: boolean; magicLink?: boolean }) => {
     try {
-      if (options.provider !== "resend" && options.provider !== "smtp") throw new Error("Provider must be resend or smtp.");
+      if (options.provider !== "resend" && options.provider !== "smtp" && options.provider !== "ses") throw new Error("Provider must be resend, smtp, or ses.");
       const baseUrl = new URL(options.publicBaseUrl);
       if (baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost") throw new Error("Public base URL must use HTTPS.");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.from) || /[\r\n]/.test(options.from)) throw new Error("Sender must be a valid email address.");
       if (options.provider === "smtp" && !options.smtpHost) throw new Error("--smtp-host is required for SMTP.");
+      if (options.provider === "ses" && (!options.awsRegion || /\s/.test(options.awsRegion))) throw new Error("--aws-region is required for customer SES.");
       const project = readConfig();
       if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with backant auth add.");
       const servicesDir = path.join(process.cwd(), "services");
       fs.mkdirSync(servicesDir, { recursive: true });
-      const providerConfig = options.provider === "resend"
-        ? { configByEnv: { dev: { from: options.from }, staging: { from: options.from }, prod: { from: options.from } } }
-        : { configByEnv: Object.fromEntries(["dev", "staging", "prod"].map((env) => [env, { from: options.from, host: options.smtpHost, port: Number(options.smtpPort || 587), secure: options.smtpSecure === true }])) };
+      const providerConfig =
+        options.provider === "resend"
+          ? { configByEnv: { dev: { from: options.from }, staging: { from: options.from }, prod: { from: options.from } } }
+          : options.provider === "ses"
+            ? {
+                configByEnv: Object.fromEntries(
+                  ["dev", "staging", "prod"].map((env) => [
+                    env,
+                    {
+                      from: options.from,
+                      region: options.awsRegion,
+                      ...(options.fromName && { fromName: options.fromName }),
+                      ...(options.configurationSet && { configurationSet: options.configurationSet }),
+                    },
+                  ]),
+                ),
+              }
+            : {
+                configByEnv: Object.fromEntries(
+                  ["dev", "staging", "prod"].map((env) => [
+                    env,
+                    {
+                      from: options.from,
+                      host: options.smtpHost,
+                      port: Number(options.smtpPort || 587),
+                      secure: options.smtpSecure === true,
+                    },
+                  ]),
+                ),
+              };
       fs.writeFileSync(path.join(servicesDir, "email.json"), JSON.stringify({ enabled: true, defaultProvider: options.provider, providers: { [options.provider]: providerConfig } }, null, 2) + "\n");
       project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
+      if (options.magicLink === true) project.applicationAuth.magicLinkEnabled = true;
       writeConfig(project);
-      console.log(options.provider + " email configured. Set credentials with backant secrets set; run validate and push.");
+      console.log(options.provider + " email configured (BYOP). Set credentials with backant secrets set; run validate and push.");
+      if (options.provider === "ses") {
+        console.log("Required secrets: EMAIL_SES_ACCESS_KEY_ID, EMAIL_SES_SECRET_ACCESS_KEY");
+      } else if (options.provider === "resend") {
+        console.log("Required secret: EMAIL_RESEND_API_KEY");
+      } else {
+        console.log("Required secrets: EMAIL_SMTP_USERNAME, EMAIL_SMTP_PASSWORD");
+      }
       console.log("Secrets are supplied from environment variables and the CLI never prints their values.");
     } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
+  });
+
+function orgAdminBase(ctx: { serverId: string; env: string }) {
+  return `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/organizations`;
+}
+
+const org = auth.command("org").description(
+  "Manage SaaS organizations via the platform admin API (invitation accept/reject stays on runtime /auth)"
+);
+
+withServerTargetOptions(org.command("list").description("List organizations in the target environment"))
+  .option("--limit <number>", "Page size (1–100)", "50")
+  .option("--offset <number>", "Zero-based offset", "0")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const limit = Number(options.limit);
+      const offset = Number(options.offset);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) {
+        throw new Error("limit must be 1–100 and offset must be non-negative.");
+      }
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `${orgAdminBase(ctx)}?limit=${limit}&offset=${offset}`);
+      if (options.json) console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, ...result.data }, null, 2));
+      else {
+        console.log(`Organizations — ${result.data.total} total`);
+        for (const item of result.data.organizations) console.log(`${item.id}  ${item.slug}  owner: ${item.ownerUserId}`);
+      }
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("create").description("Create an organization owned by an existing application user"))
+  .requiredOption("--name <name>", "Organization display name")
+  .requiredOption("--slug <slug>", "Unique slug within the server environment")
+  .requiredOption("--owner-user-id <userId>", "Existing application user ID")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { name: string; slug: string; ownerUserId: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, orgAdminBase(ctx), {
+        method: "POST",
+        body: JSON.stringify({ name: options.name, slug: options.slug, ownerUserId: options.ownerUserId }),
+      });
+      if (options.json) console.log(JSON.stringify(result.data, null, 2));
+      else console.log(`✔ Organization ${result.data.id} created (${result.data.slug}).`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("members <organizationId>").description("List organization members"))
+  .option("--limit <number>", "Page size (1–100)", "50")
+  .option("--offset <number>", "Zero-based offset", "0")
+  .option("--json", "Print structured JSON")
+  .action(async (organizationId: string, options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/members?limit=${options.limit}&offset=${options.offset}`);
+      if (options.json) console.log(JSON.stringify(result.data, null, 2));
+      else {
+        console.log(`Members — ${result.data.total} total`);
+        for (const member of result.data.memberships) console.log(`${member.userId}  roles: ${(member.roles || []).join(", ")}`);
+      }
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("member-role <organizationId> <userId>").description("Update organization member roles"))
+  .requiredOption("--roles <list>", "Comma-separated organization roles")
+  .action(async (organizationId: string, userId: string, options: { roles: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+    try {
+      const ctx = await withServer(options);
+      await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/members/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ roles: csv(options.roles) }),
+      });
+      console.log(`✔ Updated roles for member ${userId}.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("member-remove <organizationId> <userId>").description("Remove a member from an organization"))
+  .action(async (organizationId: string, userId: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+    try {
+      const ctx = await withServer(options);
+      await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" });
+      console.log(`✔ Removed member ${userId}.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("invite <organizationId>").description("Invite a user by email (accept via runtime auth only)"))
+  .requiredOption("--email <email>", "Invitee email address")
+  .requiredOption("--roles <list>", "Comma-separated organization roles to grant on accept")
+  .option("--json", "Print structured JSON")
+  .action(async (organizationId: string, options: { email: string; roles: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/invitations`, {
+        method: "POST",
+        body: JSON.stringify({ email: options.email, roles: csv(options.roles) }),
+      });
+      if (options.json) console.log(JSON.stringify(result.data, null, 2));
+      else console.log(`✔ Invitation sent to ${options.email}. End users accept through runtime /auth/invitations/:id/accept.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("invitations <organizationId>").description("List pending organization invitations"))
+  .option("--json", "Print structured JSON")
+  .action(async (organizationId: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      const result = await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/invitations`);
+      if (options.json) console.log(JSON.stringify(result.data, null, 2));
+      else for (const item of result.data) console.log(`${item.id}  ${item.email}  roles: ${item.roles.join(", ")}`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
+withServerTargetOptions(org.command("revoke-invite <organizationId> <invitationId>").description("Revoke a pending organization invitation"))
+  .action(async (organizationId: string, invitationId: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+    try {
+      const ctx = await withServer(options);
+      await request<any>(ctx, `${orgAdminBase(ctx)}/${encodeURIComponent(organizationId)}/invitations/${encodeURIComponent(invitationId)}`, { method: "DELETE" });
+      console.log(`✔ Invitation ${invitationId} revoked.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
 withServerTargetOptions(

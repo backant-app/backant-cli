@@ -122,6 +122,20 @@ function validateConfig(
         if (applicationAuth.defaultRole !== undefined && !applicationAuth.roles?.some((role: any) => role.name === applicationAuth.defaultRole)) addError(ctx, "bestudio.config.json", "applicationAuth.defaultRole must refer to a configured role");
         if (applicationAuth.email !== undefined && (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.publicBaseUrl !== "string" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean")) addError(ctx, "bestudio.config.json", "applicationAuth.email requires publicBaseUrl, verificationEnabled, and passwordResetEnabled");
         if ((applicationAuth.template === "saas" || applicationAuth.template === "advanced-access-control") && (applicationAuth.organizationsEnabled !== true || applicationAuth.dataAccessMode !== "deny-unconfigured")) addError(ctx, "bestudio.config.json", "SaaS and Advanced Access Control require organizationsEnabled and deny-unconfigured data access");
+        const needsProjectEmail =
+          applicationAuth.email?.verificationEnabled === true ||
+          applicationAuth.email?.passwordResetEnabled === true ||
+          applicationAuth.organizationsEnabled === true;
+        if (needsProjectEmail) {
+          const emailServicePath = path.join(path.dirname(configPath), "services", "email.json");
+          if (!fs.existsSync(emailServicePath)) {
+            addError(
+              ctx,
+              "bestudio.config.json",
+              "Email verification, password reset, or organizations are enabled but services/email.json is missing. Run `backant auth email configure` (BYOP — platform SES is not used for customer projects).",
+            );
+          }
+        }
         if (applicationAuth.customPolicies !== undefined && (!applicationAuth.customPolicies || typeof applicationAuth.customPolicies !== "object" || Array.isArray(applicationAuth.customPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.customPolicies must be an object");
         if (applicationAuth.dataPolicies !== undefined && (!applicationAuth.dataPolicies || typeof applicationAuth.dataPolicies !== "object" || Array.isArray(applicationAuth.dataPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.dataPolicies must be an object");
         if (applicationAuth.dataPolicies && typeof applicationAuth.dataPolicies === "object") {
@@ -567,15 +581,21 @@ function validateServices(
       }
 
       if (serviceName === "email") {
-        if (!["resend", "smtp"].includes(service.defaultProvider)) addError(ctx, servicePath, "Email defaultProvider must be resend or smtp");
+        if (!["resend", "smtp", "ses"].includes(service.defaultProvider)) addError(ctx, servicePath, "Email defaultProvider must be resend, smtp, or ses");
         for (const [providerName, provider] of Object.entries(service.providers || {}) as Array<[string, any]>) {
-          if (!["resend", "smtp"].includes(providerName)) addError(ctx, servicePath, "Email supports only resend and smtp providers");
+          if (!["resend", "smtp", "ses"].includes(providerName)) addError(ctx, servicePath, "Email supports only resend, smtp, and ses providers");
           for (const [envName, envConfig] of Object.entries(provider?.configByEnv || {}) as Array<[string, any]>) {
             if (!["dev", "staging", "prod"].includes(envName)) addError(ctx, servicePath, `Invalid email environment: ${envName}`);
-            const allowed = providerName === "smtp" ? ["from", "host", "port", "secure"] : ["from"];
+            const allowed =
+              providerName === "smtp"
+                ? ["from", "host", "port", "secure"]
+                : providerName === "ses"
+                  ? ["from", "region", "fromName", "configurationSet"]
+                  : ["from"];
             if (!envConfig || typeof envConfig !== "object" || Object.keys(envConfig).some((key) => !allowed.includes(key))) addError(ctx, servicePath, "Email provider config contains an unsupported or secret field");
             if (typeof envConfig?.from !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envConfig.from)) addError(ctx, servicePath, "Email sender address must be valid");
             if (providerName === "smtp" && (typeof envConfig?.host !== "string" || !envConfig.host || !Number.isInteger(envConfig.port) || envConfig.port < 1 || envConfig.port > 65535 || typeof envConfig.secure !== "boolean")) addError(ctx, servicePath, "SMTP requires host, valid port, and secure boolean");
+            if (providerName === "ses" && (typeof envConfig?.region !== "string" || !envConfig.region.trim() || /\s/.test(envConfig.region))) addError(ctx, servicePath, "SES requires a valid AWS region");
           }
         }
       }

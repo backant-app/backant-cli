@@ -260,12 +260,38 @@ export function writeFlowsFromSnapshot(
 /**
  * Write snapshot to workspace for a specific domain
  */
+/**
+ * Merge application auth config from pull snapshot into bestudio.config.json
+ */
+export function writeApplicationAuthFromPull(
+  snapshotItems: unknown[],
+  projectRoot: string
+): void {
+  const configPath = resolveSafeWorkspacePath(projectRoot, "bestudio.config.json");
+  if (!configPath) {
+    throw new Error("Unsafe bestudio.config.json path");
+  }
+  const config = fs.existsSync(configPath)
+    ? (JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>)
+    : { name: "" };
+  const applicationAuth = Array.isArray(snapshotItems) && snapshotItems.length > 0 ? snapshotItems[0] : undefined;
+  if (applicationAuth && typeof applicationAuth === "object") {
+    config.applicationAuth = applicationAuth;
+  } else {
+    delete config.applicationAuth;
+  }
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf-8");
+}
+
 export function writeSnapshotToWorkspace(
   snapshot: any,
   projectRoot: string,
   domain: string
 ): void {
   switch (domain) {
+    case "applicationAuth":
+      writeApplicationAuthFromPull(snapshot.applicationAuth || [], projectRoot);
+      break;
     case "routes":
       writeRoutesFromSnapshot(snapshot, projectRoot);
       break;

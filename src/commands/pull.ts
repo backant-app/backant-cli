@@ -142,14 +142,14 @@ export async function pullCommand(
   }
 
   // 3. Determine domains to pull
-  const allDomains = ["routes", "actions", "jobs", "models", "flows"];
+  const allDomains = ["routes", "actions", "jobs", "models", "flows", "applicationAuth"];
   const domainsToPull: string[] = domain ? [domain] : allDomains;
 
   // 4. Validate domain(s)
   for (const dom of domainsToPull) {
     if (!allDomains.includes(dom)) {
       console.error(
-        "✖ Domain must be one of: routes, actions, jobs, models, flows"
+        "✖ Domain must be one of: routes, actions, jobs, models, flows, applicationAuth"
       );
       process.exit(1);
     }
@@ -194,7 +194,11 @@ export async function pullCommand(
       existingSnapshot = {
         ...existingSnapshot,
         snapshotFormatVersion: existingSnapshot.snapshotFormatVersion || 1,
-        [dom]: result.snapshot,
+        ...(dom === "applicationAuth"
+          ? {
+              applicationAuth: Array.isArray(result.snapshot) && result.snapshot.length > 0 ? result.snapshot[0] : undefined,
+            }
+          : { [dom]: result.snapshot }),
         hashes: {
           ...existingSnapshot.hashes,
           ...(dom !== "flows" && { [dom]: result.currentHash }),
@@ -203,7 +207,15 @@ export async function pullCommand(
       };
 
       // Write workspace files for this domain
-      writeSnapshotToWorkspace(existingSnapshot, projectRoot, dom);
+      if (dom === "applicationAuth") {
+        writeSnapshotToWorkspace(
+          { applicationAuth: Array.isArray(result.snapshot) ? result.snapshot : [] },
+          projectRoot,
+          dom
+        );
+      } else {
+        writeSnapshotToWorkspace(existingSnapshot, projectRoot, dom);
+      }
       console.log(`✔ Workspace files updated for ${dom} domain`);
 
       // Apply autoFormat if enabled (for this domain)
@@ -260,7 +272,7 @@ export const pullCommandDefinition = addTargetOptions(
     .description("Pull domain snapshot from BE Studio")
     .argument(
       "[domain]",
-      "Domain to pull: routes, actions, jobs, models, or flows (optional, pulls all if omitted)"
+      "Domain to pull: routes, actions, jobs, models, flows, or applicationAuth (optional, pulls all if omitted)"
     )
     .option(
       "--env <env>",

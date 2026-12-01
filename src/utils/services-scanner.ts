@@ -95,7 +95,7 @@ export interface ServicesConfig {
   };
   email?: {
     enabled: boolean;
-    defaultProvider?: "resend" | "smtp";
+    defaultProvider?: "resend" | "smtp" | "ses";
     providers: Record<string, { configByEnv?: { dev?: Record<string, unknown>; staging?: Record<string, unknown>; prod?: Record<string, unknown> } }>;
   };
 }
