@@ -2,7 +2,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveConnection } from "../utils/connection.js";
+import { addTargetOptions, resolveConnection } from "../utils/connection.js";
 
 type Environment = "dev" | "staging" | "prod" | "test";
 export type Options = {
@@ -279,12 +279,19 @@ async function dataQuery(model: string, options: Options & { filter?: string; so
 }
 
 function sharedOptions(command: Command) {
-  return command.option("--server <id-or-name>", "Target server ID or accessible server name")
-    .option("--env <environment>", "Environment on the selected target: dev, staging, or prod (default: BESTUDIO_ENV or dev)")
-    .option("--local", "Target local BE Studio at http://localhost:3000")
-    .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-    .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
-    .option("--json", "Print structured JSON output");
+  return addTargetOptions(
+    command
+      .option("--server <id-or-name>", "Target server ID or accessible server name")
+      .option(
+        "--env <environment>",
+        "Environment on the selected target: dev, staging, or prod (default: BESTUDIO_ENV or dev)"
+      )
+      .option(
+        "--token <token>",
+        "Access token for this command; otherwise use saved target credentials"
+      )
+      .option("--json", "Print structured JSON output")
+  );
 }
 
 export const dataExplorationCommand = new Command("inspect")

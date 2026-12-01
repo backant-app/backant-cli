@@ -2,7 +2,7 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import { writeSnapshotToWorkspace } from "../utils/snapshot-writer.js";
-import { resolveConnection } from "../utils/connection.js";
+import { addTargetOptions, resolveConnection } from "../utils/connection.js";
 import {
   canonicalizeWorkspace,
   canonicalizeSnapshot,
@@ -255,20 +255,29 @@ export async function pullCommand(
   }
 }
 
-export const pullCommandDefinition = new Command("pull")
-  .description("Pull domain snapshot from BE Studio")
-  .argument(
-    "[domain]",
-    "Domain to pull: routes, actions, jobs, models, or flows (optional, pulls all if omitted)"
-  )
-  .option("--local", "Target local BE Studio at http://localhost:3000")
-  .option("--env <env>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
-  .addHelpText("after", `
+export const pullCommandDefinition = addTargetOptions(
+  new Command("pull")
+    .description("Pull domain snapshot from BE Studio")
+    .argument(
+      "[domain]",
+      "Domain to pull: routes, actions, jobs, models, or flows (optional, pulls all if omitted)"
+    )
+    .option(
+      "--env <env>",
+      "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+    )
+    .option(
+      "--token <token>",
+      "Access token for this command; otherwise use saved target credentials"
+    )
+)
+  .addHelpText(
+    "after",
+    `
 Examples:
   backant pull
-  backant pull flows --env dev
-  backant pull flows --local --env dev
-`)
+  backant pull flows --staging --env dev
+  backant pull flows --env prod
+`
+  )
   .action((domain, options) => pullCommand(domain, options));

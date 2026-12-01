@@ -24,14 +24,15 @@ program
 Common workflow:
   backant init <name>              Create a project scaffold
   cd <name>                        Enter the new project directory
-  backant login                    Sign in to BE Studio Cloud
+  backant login                    Sign in to Cloud (production)
   backant validate                 Check the current project
-  backant push --env dev           Push to Cloud's dev environment
+  backant push --env prod          Push to production
 
 Target selection:
-  Cloud is the default target. Use --local on supported commands to target
-  a local BE Studio instance (http://localhost:3000). --env selects the
-  environment on that target; it does not select Cloud or local.
+  Cloud / production is the default (https://api.backant.app).
+  Use --staging only when you need an isolated stack.
+  --local is optional for a Mac BE. --env selects dev/staging/prod
+  on that target; it does not select Cloud vs staging.
 
 Run "backant <command> --help" for command-specific options and examples.
 `);

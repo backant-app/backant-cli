@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Command } from "commander";
 
 export const DEFAULT_API_URL = "https://api.backant.app";
+export const STAGING_API_URL = "https://staging-api.backant.app";
 export const LOCAL_API_URL = "http://localhost:3000";
 
-export type ConnectionTarget = "local" | "cloud" | `custom:${string}`;
+export type ConnectionTarget = "local" | "staging" | "cloud" | `custom:${string}`;
 
 export interface AuthProfile {
   apiUrl: string;
@@ -18,6 +20,7 @@ export interface AuthProfile {
 
 export interface ConnectionOptions {
   local?: boolean;
+  staging?: boolean;
   url?: string;
   token?: string;
 }
@@ -40,22 +43,76 @@ export function normalizeApiUrl(value: string): string {
   return parsed.toString().replace(/\/$/, "");
 }
 
-export function getTargetApiUrl(options: Pick<ConnectionOptions, "local" | "url"> = {}): string {
-  if (options.local && options.url?.trim()) {
-    throw new Error("Use either --local or --url, not both.");
+function assertSingleTarget(
+  options: Pick<ConnectionOptions, "local" | "staging" | "url">
+): void {
+  const selected = [options.local, options.staging, Boolean(options.url?.trim())].filter(
+    Boolean
+  ).length;
+  if (selected > 1) {
+    throw new Error("Use only one of --local, --staging, or --url.");
   }
-  if (!options.local && !options.url?.trim() && process.env.BESTUDIO_API_URL?.trim()) {
-    throw new Error("BESTUDIO_API_URL is no longer used for target selection. Use --local for local BE Studio or omit it for Cloud.");
+}
+
+export function getTargetApiUrl(
+  options: Pick<ConnectionOptions, "local" | "staging" | "url"> = {}
+): string {
+  assertSingleTarget(options);
+  if (
+    !options.local &&
+    !options.staging &&
+    !options.url?.trim() &&
+    process.env.BESTUDIO_API_URL?.trim()
+  ) {
+    throw new Error(
+      "BESTUDIO_API_URL is no longer used for target selection. Use --staging for staging, --local for local BE Studio, or omit for Cloud (production)."
+    );
   }
   if (options.local) return LOCAL_API_URL;
+  if (options.staging) return STAGING_API_URL;
   return normalizeApiUrl(options.url?.trim() || DEFAULT_API_URL);
 }
 
-export function getConnectionTarget(options: Pick<ConnectionOptions, "local" | "url"> = {}): ConnectionTarget {
+export function getConnectionTarget(
+  options: Pick<ConnectionOptions, "local" | "staging" | "url"> = {}
+): ConnectionTarget {
   const apiUrl = getTargetApiUrl(options);
   if (options.local || apiUrl === normalizeApiUrl(LOCAL_API_URL)) return "local";
+  if (options.staging || apiUrl === normalizeApiUrl(STAGING_API_URL)) return "staging";
   if (apiUrl === normalizeApiUrl(DEFAULT_API_URL)) return "cloud";
   return `custom:${apiUrl}`;
+}
+
+export function describeConnectionTarget(
+  options: Pick<ConnectionOptions, "local" | "staging" | "url"> = {}
+): string {
+  if (options.local) return "local BE Studio";
+  if (options.staging) return "staging";
+  if (options.url?.trim()) return "custom API target";
+  return "BE Studio Cloud (production)";
+}
+
+export function loginCommandHint(
+  options: Pick<ConnectionOptions, "local" | "staging" | "url"> = {}
+): string {
+  if (options.local) return "backant login --local";
+  if (options.staging) return "backant login --staging";
+  if (options.url?.trim()) return `backant login --url ${options.url.trim()}`;
+  return "backant login";
+}
+
+/** Shared --staging / --local / --url flags for remote commands. */
+export function addTargetOptions(command: Command): Command {
+  return command
+    .option(
+      "--staging",
+      `Target staging BE Studio at ${STAGING_API_URL}`
+    )
+    .option("--local", `Target local BE Studio at ${LOCAL_API_URL}`)
+    .option(
+      "--url <apiUrl>",
+      "API URL for a custom BE Studio instance; cannot be combined with --staging or --local"
+    );
 }
 
 function authDirectory(): string {
@@ -68,7 +125,7 @@ function legacyAuthPath(): string {
 
 function targetProfilePath(target: ConnectionTarget): string {
   const directory = path.join(authDirectory(), "auth");
-  if (target === "local" || target === "cloud") {
+  if (target === "local" || target === "staging" || target === "cloud") {
     return path.join(directory, `${target}.json`);
   }
   const key = createHash("sha256").update(target).digest("hex");
@@ -102,7 +159,11 @@ export function loadAuthForTarget(target: ConnectionTarget, apiUrl: string): Aut
   return readMatchingProfile(legacyAuthPath(), normalizedUrl);
 }
 
-export function saveAuthProfile(target: ConnectionTarget, apiUrl: string, profile: Omit<AuthProfile, "apiUrl">): void {
+export function saveAuthProfile(
+  target: ConnectionTarget,
+  apiUrl: string,
+  profile: Omit<AuthProfile, "apiUrl">
+): void {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const directory = path.join(authDirectory(), "auth");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -114,11 +175,12 @@ export function saveAuthProfile(target: ConnectionTarget, apiUrl: string, profil
 
   const filePath = targetProfilePath(target);
   const temporaryPath = `${filePath}.${process.pid}.tmp`;
-  const contents = JSON.stringify(
-    { ...profile, apiUrl: normalizedUrl },
-    null,
-    2
-  ) + "\n";
+  const contents =
+    JSON.stringify(
+      { ...profile, apiUrl: normalizedUrl },
+      null,
+      2
+    ) + "\n";
   fs.writeFileSync(temporaryPath, contents, { encoding: "utf8", mode: 0o600 });
   fs.renameSync(temporaryPath, filePath);
   try {
@@ -143,7 +205,7 @@ export function resolveConnection(options: ConnectionOptions = {}) {
   const accessToken = explicitToken || auth?.accessToken;
   if (!accessToken) {
     throw new Error(
-      `Not logged in to ${options.local ? "local" : options.url ? "custom API target" : "BE Studio Cloud"}. Run \`backant login${options.local ? " --local" : options.url ? ` --url ${options.url}` : ""}\` first.`
+      `Not logged in to ${describeConnectionTarget(options)}. Run \`${loginCommandHint(options)}\` first.`
     );
   }
 

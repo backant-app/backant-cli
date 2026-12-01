@@ -1,7 +1,23 @@
 import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
+import { addTargetOptions } from "../utils/connection.js";
 import { request, withServer } from "./data-exploration.js";
+
+function withServerTargetOptions(command: Command): Command {
+  return addTargetOptions(
+    command
+      .option("--server <id-or-name>", "Target server ID or accessible server name")
+      .option(
+        "--env <environment>",
+        "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+      )
+      .option(
+        "--token <token>",
+        "Access token for this command; otherwise use saved target credentials"
+      )
+  );
+}
 
 type ProjectConfig = { name: string; applicationAuth?: Record<string, any>; [key: string]: unknown };
 function configPath() { return path.join(process.cwd(), "bestudio.config.json"); }
@@ -15,14 +31,9 @@ function writeConfig(config: ProjectConfig) { fs.writeFileSync(configPath(), `${
 function csv(value?: string): string[] { return value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []; }
 
 const auth = new Command("auth").description("Configure application authentication and access");
-auth.command("inspect").description("Read application auth configuration from a live server")
-  .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-  .option("--local", "Target local BE Studio at http://localhost:3000")
-  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
+withServerTargetOptions(auth.command("inspect").description("Read application auth configuration from a live server"))
   .option("--json", "Print structured JSON")
-  .action(async (options: { server?: string; env?: string; local?: boolean; url?: string; token?: string; json?: boolean }) => {
+  .action(async (options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
     try {
       const ctx = await withServer(options);
       const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}`);
@@ -32,16 +43,11 @@ auth.command("inspect").description("Read application auth configuration from a 
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
-auth.command("users").description("List application users without password or session fields")
+withServerTargetOptions(auth.command("users").description("List application users without password or session fields"))
   .option("--limit <number>", "Page size (1–100)", "50")
   .option("--offset <number>", "Zero-based offset", "0")
-  .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-  .option("--local", "Target local BE Studio at http://localhost:3000")
-  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
   .option("--json", "Print structured JSON")
-  .action(async (options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; url?: string; token?: string; json?: boolean }) => {
+  .action(async (options: { limit: string; offset: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
     try {
       const limit = Number(options.limit);
       const offset = Number(options.offset);
@@ -233,17 +239,17 @@ auth.command("email").description("Configure application auth email delivery")
     } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
   });
 
-auth.command("user-access <userId>")
-  .description("Grant configured roles and direct permissions to an application user")
-  .requiredOption("--roles <list>", "Comma-separated role names; use an empty string to clear roles")
-  .option("--permissions <list>", "Comma-separated direct permissions")
-  .option("--status <status>", "Set account status: active or disabled")
-  .option("--server <id-or-name>", "Target server ID or accessible server name")
-  .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-  .option("--local", "Target local BE Studio at http://localhost:3000")
-  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
-  .action(async (userId: string, options: { roles: string; permissions?: string; status?: "active" | "disabled"; server?: string; env?: string; local?: boolean; url?: string; token?: string }) => {
+withServerTargetOptions(
+  auth
+    .command("user-access <userId>")
+    .description("Grant configured roles and direct permissions to an application user")
+    .requiredOption(
+      "--roles <list>",
+      "Comma-separated role names; use an empty string to clear roles"
+    )
+    .option("--permissions <list>", "Comma-separated direct permissions")
+    .option("--status <status>", "Set account status: active or disabled")
+).action(async (userId: string, options: { roles: string; permissions?: string; status?: "active" | "disabled"; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
     try {
       const ctx = await withServer(options);
       const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/users/${encodeURIComponent(userId)}/access`, {

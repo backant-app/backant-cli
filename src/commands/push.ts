@@ -16,7 +16,7 @@ import {
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
 import { validateProject } from "./validate.js";
-import { resolveConnection } from "../utils/connection.js";
+import { addTargetOptions, resolveConnection } from "../utils/connection.js";
 
 // Helper function to scan routes in workspace format (with actionId or flowId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
@@ -976,20 +976,32 @@ export async function pushCommand(
   }
 }
 
-export const pushCommandDefinition = new Command("push")
-  .description("Push project snapshot to BE Studio Cloud by default; use --local for local development")
-  .option("--force", "Bypass canonical format check")
-  .option("--local", "Target local BE Studio at http://localhost:3000")
-  .option("--env <env>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-  .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-  .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
-  .addHelpText("after", `
+export const pushCommandDefinition = addTargetOptions(
+  new Command("push")
+    .description(
+      "Push project snapshot to BE Studio Cloud by default; use --staging for day-to-day development"
+    )
+    .option("--force", "Bypass canonical format check")
+    .option(
+      "--env <env>",
+      "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+    )
+    .option(
+      "--token <token>",
+      "Access token for this command; otherwise use saved target credentials"
+    )
+)
+  .addHelpText(
+    "after",
+    `
 Examples:
   backant validate
-  backant push --env dev
-  backant push --local --env dev
+  backant push --env prod
+  backant push --staging --env dev
 
-Cloud is the default target. --local selects the local BE Studio server;
---env selects dev, staging, or prod within the selected server.
-`)
+Cloud (production) is the default target.
+--env selects dev, staging, or prod within the selected server; it does not
+select Cloud vs staging.
+`
+  )
   .action((options) => pushCommand(options));

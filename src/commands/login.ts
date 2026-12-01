@@ -1,6 +1,12 @@
 import { Command } from "commander";
 import readline from "readline";
-import { getConnectionTarget, getTargetApiUrl, saveAuthProfile } from "../utils/connection.js";
+import {
+  addTargetOptions,
+  describeConnectionTarget,
+  getConnectionTarget,
+  getTargetApiUrl,
+  saveAuthProfile,
+} from "../utils/connection.js";
 
 interface LoginResponse {
   token: string;
@@ -155,20 +161,36 @@ function saveAuth(target: ReturnType<typeof getConnectionTarget>, apiUrl: string
   });
 }
 
-async function loginCommand(options: { local?: boolean; url?: string }) {
+async function loginCommand(options: {
+  local?: boolean;
+  staging?: boolean;
+  url?: string;
+  email?: string;
+  password?: string;
+}) {
   try {
     const apiUrl = getTargetApiUrl(options);
     const target = getConnectionTarget(options);
-    // Prompt for credentials
-    const { email, password } = await promptCredentials();
+    const email = options.email?.trim();
+    const password = options.password;
+    const credentials =
+      email && password
+        ? { email, password }
+        : await promptCredentials();
 
     // Make login request
-    const loginResponse = await loginRequest(apiUrl, email, password);
+    const loginResponse = await loginRequest(
+      apiUrl,
+      credentials.email,
+      credentials.password
+    );
 
     // Save auth data
     saveAuth(target, apiUrl, loginResponse);
 
-    console.log(`✔ Logged in to ${options.local ? "local BE Studio" : options.url ? apiUrl : "BE Studio Cloud"} as ${email}`);
+    console.log(
+      `✔ Logged in to ${describeConnectionTarget(options)} as ${credentials.email}`
+    );
   } catch (error: any) {
     console.error("✖ Login failed");
     if (error.message) {
@@ -178,16 +200,24 @@ async function loginCommand(options: { local?: boolean; url?: string }) {
   }
 }
 
-export const loginCommandDefinition = new Command("login")
-  .description("Authenticate with BE Studio Cloud or a local instance")
-  .option("--local", "Login to local BE Studio at http://localhost:3000")
-  .option("--url <url>", "API URL for a custom BE Studio instance")
-  .addHelpText("after", `
+export const loginCommandDefinition = addTargetOptions(
+  new Command("login").description(
+    "Authenticate with BE Studio Cloud (production), staging, or a custom/local instance"
+  )
+)
+  .option("--email <email>", "Email for non-interactive login")
+  .option("--password <password>", "Password for non-interactive login")
+  .addHelpText(
+    "after",
+    `
 Examples:
   backant login
+  backant login --staging
+  backant login --staging --email you@example.com --password '***'
   backant login --local
 
-Cloud and local credentials are saved separately. Each target requires a
-one-time login. Use --local on later commands to select the local target.
-`)
+Cloud, staging, and local credentials are saved separately. Each target
+requires a one-time login. Default (no flag) is Cloud / production.
+`
+  )
   .action(loginCommand);

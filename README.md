@@ -101,10 +101,10 @@ Projenizin yapısını ve dosyalarını doğrular.
 Cloud'a bağlanmak için:
 
 ```bash
-backant login
+backant login --staging
 ```
 
-Varsayılan hedef BE Studio Cloud'dur (`https://api.backant.app`). Cloud ve lokal giriş bilgileri birbirinden bağımsız saklanır.
+Günlük geliştirme hedefi **staging**'dir (`https://staging-api.backant.app`). Varsayılan (flagsiz) hedef Cloud / production'dır (`https://api.backant.app`). Cloud, staging ve lokal kimlik bilgileri ayrı saklanır.
 
 Lokal backend'e bir kez giriş yap:
 

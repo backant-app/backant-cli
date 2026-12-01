@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { addTargetOptions } from "../utils/connection.js";
 import { queryString, redactDocument, request, withServer, type Options } from "./data-exploration.js";
 
 type LogOptions = Options & {
@@ -67,12 +68,19 @@ async function getLog(executionId: string, options: Options): Promise<void> {
 }
 
 function sharedOptions(command: Command): Command {
-  return command.option("--server <id-or-name>", "Target server ID or accessible server name")
-    .option("--env <environment>", "Environment on the selected target (default: BESTUDIO_ENV or dev)")
-    .option("--local", "Target local BE Studio at http://localhost:3000")
-    .option("--url <apiUrl>", "API URL for a custom BE Studio instance; cannot be combined with --local")
-    .option("--token <token>", "Access token for this command; otherwise use saved target credentials")
-    .option("--json", "Print structured JSON output");
+  return addTargetOptions(
+    command
+      .option("--server <id-or-name>", "Target server ID or accessible server name")
+      .option(
+        "--env <environment>",
+        "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+      )
+      .option(
+        "--token <token>",
+        "Access token for this command; otherwise use saved target credentials"
+      )
+      .option("--json", "Print structured JSON output")
+  );
 }
 
 const logsCommand = new Command("logs")

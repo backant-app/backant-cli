@@ -13,7 +13,7 @@ const BACKANT_AGENTS_SECTION = `${BACKANT_AGENTS_START}
 - Use the installed Backant skill in .agents/skills/bestudio/ or .claude/skills/bestudio/ when available; rely on CLI help and validate for the installed version's actual behavior.
 - Follow the project's existing Backant file structure and supported definitions.
 - Run backant validate after changing project definitions.
-- Check the target before pushing: Cloud is the default; use --local only for a local Backant instance. --env selects the environment on that target.
+- Check the target before pushing: Cloud is the default; prefer --staging for day-to-day work. --env selects the environment on that target.
 - Use backant <command> --help to check current CLI commands and options.
 ${BACKANT_AGENTS_END}\n`;
 
