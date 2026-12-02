@@ -1,83 +1,96 @@
 # Backant CLI
 
-BE Studio projelerini yönetmek için komut satırı aracı.
+The official CLI for building, validating, deploying, and managing **Backant** SaaS backends — designed to work seamlessly with AI coding agents (Claude Code, Cursor, Antigravity, Codex).
 
-## Gereksinimler
+## Requirements
 
-- Node.js (v20 veya üzeri)
-- npm veya yarn
+- Node.js v20+
 
-## NPM ile kurulum
-
-Paket yayımlandığında CLI'ı global kur:
+## Quick Install
 
 ```bash
 npm install -g backant-cli
-```
-
-## Kurulum
-
-### 1. Projeyi Klonlayın
-
-```bash
-git clone <repository-url>
-cd backant-cli
-```
-
-### 2. Bağımlılıkları Yükleyin
-
-```bash
-npm install
-```
-
-### 3. Projeyi Derleyin
-
-```bash
-npm run build
-```
-
-### 4. CLI'yi Global Olarak Kurun
-
-```bash
-npm link
-```
-
-Bu komut, `backant` komutunu sisteminizde global olarak kullanılabilir hale getirir.
-
-**Alternatif:** Tek komutla kurulum:
-
-```bash
-npm run link
-```
-
-Bu komut hem build hem de link işlemini yapar.
-
-## Kurulumu Doğrulama
-
-Kurulumun başarılı olduğunu kontrol etmek için:
-
-```bash
 backant --version
 ```
 
-Çıktı: `0.1.0` şeklinde bir versiyon numarası göstermelidir.
-
-## Kullanım
-
-### Yeni Proje Oluşturma
+## 5-Minute SaaS & AI Agent Quickstart
 
 ```bash
-backant init <proje-adi>
+# 1. Sign in to Backant Cloud
+backant login
+
+# 2. Install the global Backant AI skill for Claude Code, Cursor, Antigravity & Codex
+backant skill sync --global
+
+# 3. Scaffold a SaaS starter backend (Task model + CRUD routes) and link to Cloud
+backant init my-saas-backend --template saas --link
+cd my-saas-backend
+
+# 4. Watch files, auto-validate, and push to dev on save
+backant dev
+
+# 5. Deploy to production when ready
+backant push --env prod
 ```
 
-Bu komut, belirtilen isimde yeni bir BE Studio projesi oluşturur ve temel yapıyı hazırlar.
-`AGENTS.md` dosyasını ve `.agents/skills/bestudio/` ile `.claude/skills/bestudio/` altında agent yönergelerini de oluşturur. Var olan dosyaların üzerine yazmaz.
-
-Agent'ın kullanacağı güncel Backant çalışma rehberini görmek için:
+## Frontend SDKs
 
 ```bash
+npm install @backant-app/auth-sdk @backant-app/live-sdk
+```
+
+```ts
+import { createBackantAuth } from "@backant-app/auth-sdk";
+
+export const auth = createBackantAuth({
+  baseUrl: "https://api.backant.app",
+  serverId: "<your-server-id>",
+  env: "dev",
+});
+```
+
+## Usage
+
+### Create a Project
+
+```bash
+# Minimal starter
+backant init my-backend
+
+# SaaS starter (Task model + GET/POST /tasks routes) + link remote project immediately
+backant init my-saas --template saas --link
+```
+
+`backant init` scaffolds `bestudio.config.json`, `routes/`, `models/`, `jobs/`, `services/`, `assets/`, `AGENTS.md`, and local agent skill entrypoints under `.agents/skills/bestudio/` and `.claude/skills/bestudio/` without overwriting existing files.
+
+### Watch & Auto-Push (`backant dev`)
+
+```bash
+backant dev              # watches project files, validates, and pushes to --env dev
+backant dev --staging    # watches and pushes against staging stack
+```
+
+Note: `backant dev` intentionally blocks `--env prod`; use `backant push --env prod` explicitly for production deployments.
+
+### AI Coding Agent Skill
+
+```bash
+backant skill sync --global
 backant skill show
 backant skill show --ref project-definitions
+```
+
+---
+
+## Local Contributor Setup (from source)
+
+```bash
+git clone <repository-url>
+cd be-studio-cli
+npm install
+npm run build
+npm link
+```
 ```
 
 Projedeki CLI tarafından yönetilen agent yönergelerini güncellemek için:

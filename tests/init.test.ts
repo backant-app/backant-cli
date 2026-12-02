@@ -140,4 +140,23 @@ describe("backant init agent instructions", () => {
     assert.ok(fs.existsSync(path.join(target, ".claude/skills/bestudio/SKILL.md")));
   });
 
+  it("scaffolds a valid SaaS starter project with --template saas", () => {
+    const parent = makeTemp();
+    execFileSync("node", [cliPath, "init", "saas-starter", "--template", "saas"], {
+      cwd: parent,
+      encoding: "utf8",
+    });
+
+    const target = path.join(parent, "saas-starter");
+    assert.ok(fs.existsSync(path.join(target, "models", "Task", "model.json")));
+    assert.ok(fs.existsSync(path.join(target, "routes", "tasks-list", "route.json")));
+    assert.ok(fs.existsSync(path.join(target, "routes", "tasks-create", "route.json")));
+
+    const validateOutput = execFileSync("node", [cliPath, "validate"], {
+      cwd: target,
+      encoding: "utf8",
+    });
+    assert.ok(validateOutput.includes("valid") || validateOutput.includes("✔"));
+  });
+
 });

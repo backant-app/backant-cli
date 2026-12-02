@@ -40,7 +40,7 @@ describe("dashboard URL mapping & project target links", () => {
     assert.equal(urls.detailsUrl, "https://staging-app.backant.app/dashboard/servers/server-abc");
     assert.equal(
       urls.studioUrl,
-      "https://staging-app.backant.app/backend-studio/app-flow?serverId=server-abc&env=dev"
+      "https://staging-app.backant.app/backend-studio/overview?serverId=server-abc&env=dev"
     );
   });
 

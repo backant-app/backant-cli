@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { initCommand } from "./commands/init.js";
+import { devCommand } from "./commands/dev.js";
 import { validateCommand } from "./commands/validate.js";
 import { snapshotCommand } from "./commands/snapshot.js";
 import { loginCommandDefinition } from "./commands/login.js";
@@ -103,11 +104,12 @@ program
   .showHelpAfterError()
   .addHelpText("after", `
 Common workflow:
-  backant init <name>              Create a project scaffold
-  cd <name>                        Enter the new project directory
-  backant login                    Sign in to Cloud (production)
-  backant validate                 Check the current project
-  backant push --env prod          Push to production
+  backant init <name> --template saas --link   Create & link a SaaS starter backend
+  cd <name>                                    Enter the new project directory
+  backant login                                Sign in to Backant Cloud
+  backant skill sync --global                  Connect Claude Code / Cursor / Antigravity
+  backant dev                                  Watch, validate & auto-push to dev
+  backant push --env prod                      Deploy to production
 
 Target selection:
   Cloud / production is the default (https://api.backant.app).
@@ -119,6 +121,7 @@ Run "backant <command> --help" for command-specific options and examples.
 `);
 
 program.addCommand(initCommand);
+program.addCommand(devCommand);
 program.addCommand(validateCommand);
 program.addCommand(snapshotCommand);
 program.addCommand(loginCommandDefinition);

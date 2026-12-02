@@ -269,7 +269,7 @@ export function getServerDashboardUrl(
   return {
     dashboardUrl: `${base}/dashboard`,
     detailsUrl: `${base}/dashboard/servers/${encodeURIComponent(serverId)}`,
-    studioUrl: `${base}/backend-studio/app-flow?serverId=${encodeURIComponent(
+    studioUrl: `${base}/backend-studio/overview?serverId=${encodeURIComponent(
       serverId
     )}&env=${encodeURIComponent(env)}`,
   };
