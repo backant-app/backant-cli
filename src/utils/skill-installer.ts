@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import { getCliVersion } from "./package-info.js";
@@ -8,6 +9,7 @@ const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = findCliPackageRoot(moduleDirectory);
 const skillDirectory = path.join(packageRoot, "skills", "bestudio");
 const entrypointPath = path.join(skillDirectory, "project-entrypoint.md");
+const globalEntrypointPath = path.join(skillDirectory, "global-entrypoint.md");
 const markerPattern = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)<!-- managed-by: backant \| version: ([^ |]+) \| sha256: ([a-f0-9]{64}) -->\r?\n/;
 
 function findCliPackageRoot(startDirectory: string): string {
@@ -41,19 +43,66 @@ export interface SkillSyncResult {
   skipped: string[];
 }
 
+export type GlobalAiAgentId = "claude" | "cursor" | "antigravity" | "agents";
+
+export interface GlobalAiAgentTarget {
+  id: GlobalAiAgentId;
+  name: string;
+  skillRoot: string[];
+}
+
+export interface GlobalAiAgentStatus {
+  id: GlobalAiAgentId;
+  name: string;
+  path: string;
+  installed: boolean;
+  version: string | null;
+  upToDate: boolean;
+  modified: boolean;
+}
+
+export interface GlobalAiAgentsSummary {
+  cliVersion: string;
+  installedCount: number;
+  totalCount: number;
+  allCurrent: boolean;
+  agents: GlobalAiAgentStatus[];
+}
+
+export interface GlobalSkillSyncResult extends SkillSyncResult {
+  cliVersion: string;
+  agents: GlobalAiAgentStatus[];
+}
+
+export const GLOBAL_AI_AGENT_TARGETS: GlobalAiAgentTarget[] = [
+  { id: "claude", name: "Claude Code", skillRoot: [".claude", "skills"] },
+  { id: "cursor", name: "Cursor", skillRoot: [".cursor", "skills"] },
+  { id: "antigravity", name: "Antigravity", skillRoot: [".gemini", "antigravity", "skills"] },
+  { id: "agents", name: "Codex / Shared Agents", skillRoot: [".agents", "skills"] },
+];
+
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-function renderEntrypoint(): string {
-  const template = fs.readFileSync(entrypointPath, "utf8");
+function renderTemplateEntrypoint(templateFilePath: string): string {
+  const template = fs.readFileSync(templateFilePath, "utf8");
   const frontmatterMatch = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)([\s\S]*)$/.exec(template);
   if (!frontmatterMatch) {
-    throw new Error("The Backant project skill entrypoint must start with YAML frontmatter");
+    throw new Error(`The Backant skill entrypoint must start with YAML frontmatter (${templateFilePath})`);
   }
   const [, frontmatter, body] = frontmatterMatch;
   const marker = `<!-- managed-by: backant | version: ${getCliVersion()} | sha256: ${sha256(`${frontmatter}${body}`)} -->`;
   return `${frontmatter}${marker}\n${body}`;
+}
+
+function renderEntrypoint(): string {
+  return renderTemplateEntrypoint(entrypointPath);
+}
+
+function renderGlobalEntrypoint(): string {
+  const sourcePath = fs.existsSync(globalEntrypointPath) ? globalEntrypointPath : entrypointPath;
+  return renderTemplateEntrypoint(sourcePath);
 }
 
 function isUnmodifiedManagedEntrypoint(contents: string): boolean {
@@ -73,8 +122,8 @@ function readStat(filePath: string): fs.Stats | null {
   }
 }
 
-function ensureSafeSkillDirectory(projectDirectory: string, skillRoot: string[]): string | null {
-  let currentDirectory = projectDirectory;
+function ensureSafeSkillDirectory(baseDirectory: string, skillRoot: string[]): string | null {
+  let currentDirectory = baseDirectory;
   for (const segment of [...skillRoot, "bestudio"]) {
     currentDirectory = path.join(currentDirectory, segment);
     const stat = readStat(currentDirectory);
@@ -85,26 +134,23 @@ function ensureSafeSkillDirectory(projectDirectory: string, skillRoot: string[])
   return null;
 }
 
-export function installProjectSkills(
-  projectDirectory: string,
+function syncSkillTargets(
+  baseDirectory: string,
+  targets: string[][],
+  nextEntrypoint: string,
   options: SkillSyncOptions = {}
 ): SkillSyncResult {
-  if (!fs.existsSync(entrypointPath)) {
-    throw new Error(`Bundled Backant project skill entrypoint was not found at ${entrypointPath}`);
-  }
-
-  const nextEntrypoint = renderEntrypoint();
   const result: SkillSyncResult = { created: [], updated: [], unchanged: [], skipped: [] };
 
-  for (const skillRoot of [[".agents", "skills"], [".claude", "skills"]]) {
+  for (const skillRoot of targets) {
     const relativePath = path.join(...skillRoot, "bestudio", "SKILL.md");
-    const directoryError = ensureSafeSkillDirectory(projectDirectory, skillRoot);
+    const directoryError = ensureSafeSkillDirectory(baseDirectory, skillRoot);
     if (directoryError) {
       result.skipped.push(`${relativePath}: ${directoryError}`);
       continue;
     }
 
-    const destination = path.join(projectDirectory, relativePath);
+    const destination = path.join(baseDirectory, relativePath);
     const stat = readStat(destination);
     if (stat?.isSymbolicLink() || (stat && !stat.isFile())) {
       result.skipped.push(`${relativePath}: existing path is not a regular file`);
@@ -138,6 +184,107 @@ export function installProjectSkills(
   }
 
   return result;
+}
+
+export function installProjectSkills(
+  projectDirectory: string,
+  options: SkillSyncOptions = {}
+): SkillSyncResult {
+  if (!fs.existsSync(entrypointPath)) {
+    throw new Error(`Bundled Backant project skill entrypoint was not found at ${entrypointPath}`);
+  }
+
+  return syncSkillTargets(
+    projectDirectory,
+    [[".agents", "skills"], [".claude", "skills"]],
+    renderEntrypoint(),
+    options
+  );
+}
+
+export function getGlobalSkillStatus(
+  homeDirectory: string = os.homedir()
+): GlobalAiAgentsSummary {
+  const cliVersion = getCliVersion();
+  const expectedContents = renderGlobalEntrypoint();
+  const agents: GlobalAiAgentStatus[] = [];
+
+  for (const target of GLOBAL_AI_AGENT_TARGETS) {
+    const skillPath = path.join(homeDirectory, ...target.skillRoot, "bestudio", "SKILL.md");
+    const stat = readStat(skillPath);
+
+    if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
+      agents.push({
+        id: target.id,
+        name: target.name,
+        path: skillPath,
+        installed: false,
+        version: null,
+        upToDate: false,
+        modified: false,
+      });
+      continue;
+    }
+
+    const contents = fs.readFileSync(skillPath, "utf8");
+    const match = markerPattern.exec(contents);
+    if (!match) {
+      agents.push({
+        id: target.id,
+        name: target.name,
+        path: skillPath,
+        installed: true,
+        version: null,
+        upToDate: false,
+        modified: true,
+      });
+      continue;
+    }
+
+    const body = contents.slice(match[0].length);
+    const unmodified = sha256(`${match[1]}${body}`) === match[3];
+    const installedVersion = match[2];
+    const upToDate = contents === expectedContents;
+
+    agents.push({
+      id: target.id,
+      name: target.name,
+      path: skillPath,
+      installed: true,
+      version: installedVersion,
+      upToDate,
+      modified: !unmodified,
+    });
+  }
+
+  const installedCount = agents.filter((a) => a.installed).length;
+  const allCurrent = agents.length > 0 && agents.every((a) => a.installed && (a.upToDate || a.modified));
+
+  return {
+    cliVersion,
+    installedCount,
+    totalCount: agents.length,
+    allCurrent,
+    agents,
+  };
+}
+
+export function installGlobalSkills(
+  homeDirectory: string = os.homedir(),
+  options: SkillSyncOptions = {}
+): GlobalSkillSyncResult {
+  const syncResult = syncSkillTargets(
+    homeDirectory,
+    GLOBAL_AI_AGENT_TARGETS.map((t) => t.skillRoot),
+    renderGlobalEntrypoint(),
+    options
+  );
+  const status = getGlobalSkillStatus(homeDirectory);
+  return {
+    ...syncResult,
+    cliVersion: status.cliVersion,
+    agents: status.agents,
+  };
 }
 
 export function getProjectSkillVersionInfo(projectDirectory: string): string[] {

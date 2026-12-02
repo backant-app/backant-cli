@@ -29,6 +29,7 @@ import {
   registerLocalProject,
 } from "../utils/project-registry.js";
 import { checkForUpdate } from "../utils/update-notifier.js";
+import { getGlobalSkillStatus } from "../utils/skill-installer.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -419,9 +420,11 @@ export async function buildUnifiedOverview(options: {
     title: string;
     subtitle: string;
     actionTitle?: string;
-    actionType?: "upgradeCli" | "login" | "refresh" | "openUrl";
+    actionType?: "upgradeCli" | "syncAiAgents" | "login" | "refresh" | "openUrl";
     actionTarget?: string;
   }> = [];
+
+  const aiAgents = getGlobalSkillStatus(os.homedir());
 
   if (cliUpdate.updateAvailable && cliUpdate.latestVersion) {
     alerts.push({
@@ -431,6 +434,21 @@ export async function buildUnifiedOverview(options: {
       subtitle: `Installed v${cliVersion} → v${cliUpdate.latestVersion}`,
       actionTitle: "Upgrade CLI",
       actionType: "upgradeCli",
+    });
+  }
+
+  if (!aiAgents.allCurrent) {
+    alerts.push({
+      id: `ai-agents-sync-${cliVersion}`,
+      severity: "update",
+      title:
+        aiAgents.installedCount === 0
+          ? "Connect AI coding agents to Backant"
+          : `Sync AI coding agent skills (${aiAgents.installedCount}/${aiAgents.totalCount} ready)`,
+      subtitle:
+        "Install global Backant skill for Claude Code, Cursor, Antigravity, and Codex so any new project works immediately.",
+      actionTitle: "Connect AI Agents",
+      actionType: "syncAiAgents",
     });
   }
 
@@ -489,6 +507,7 @@ export async function buildUnifiedOverview(options: {
       credentialStore: getPreferredCredentialBackend(),
       homeDir: os.homedir(),
     },
+    aiAgents,
     accounts: accountsOverview,
     targets,
     projects,

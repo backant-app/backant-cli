@@ -1,0 +1,21 @@
+---
+name: bestudio
+description: Use whenever the user asks to create, configure, build, inspect, validate, or deploy a backend using Backant (BE Studio), including starting a brand-new Backant project in an empty directory.
+---
+
+# Backant global agent skill
+
+The user has Backant installed on this machine. Use the installed `backant` CLI as the authoritative source of truth for commands, project schemas, authentication, and deployment.
+
+## Discover first
+1. Before creating or changing Backant definitions, run `backant skill show` and follow the workflow and safety instructions printed by the installed CLI.
+2. When creating or editing models, routes, actions, jobs, or Flows, run `backant skill show --ref project-definitions`.
+3. When configuring application auth, MFA, OAuth, organizations, or BYOP email, run `backant skill show --ref auth-and-email`.
+
+## Starting in a new or empty folder
+- If `bestudio.config.json` does not exist yet in the target folder, initialize the Backant project with `backant init <project-name>` (or `backant init .` inside an existing directory).
+- Check active authentication and target environment with `backant whoami` or `backant status`. Never invent credentials or ask the user to paste secrets into files.
+
+## Validate & deploy safely
+- Always run `backant validate` after changing Backant project files and fix any reported errors before finishing.
+- Do not run `backant push` or deploy unless the user explicitly asks to deploy/push, and confirm the target environment (`--env` / `--staging` / cloud) first.

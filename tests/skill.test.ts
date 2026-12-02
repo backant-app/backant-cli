@@ -6,7 +6,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getCliVersion } from "../src/utils/package-info.js";
 import {
+  getGlobalSkillStatus,
   getProjectSkillVersionInfo,
+  installGlobalSkills,
   installProjectSkills,
 } from "../src/utils/skill-installer.js";
 import { cleanupTempDir, createTempDir } from "./helpers/fixture-builder.js";
@@ -117,5 +119,63 @@ describe("backant skill commands", () => {
     const validate = runCli(project, "validate");
     assert.equal(validate.status, 0, validate.stdout + validate.stderr);
     assert.match(validate.stdout, /Local skill version \(0\.0\.0\) differs from CLI/);
+  });
+
+  it("installs and tracks global AI agent skills for Claude Code, Cursor, Antigravity, and Codex", () => {
+    const fakeHome = makeTemp();
+    const before = getGlobalSkillStatus(fakeHome);
+    assert.equal(before.installedCount, 0);
+    assert.equal(before.totalCount, 4);
+    assert.equal(before.allCurrent, false);
+
+    const installed = installGlobalSkills(fakeHome);
+    assert.equal(installed.created.length, 4);
+    assert.equal(installed.agents.filter((a) => a.installed && a.upToDate).length, 4);
+
+    const after = getGlobalSkillStatus(fakeHome);
+    assert.equal(after.installedCount, 4);
+    assert.equal(after.allCurrent, true);
+
+    // Preserve user modification unless force is enabled
+    const claudePath = path.join(fakeHome, ".claude", "skills", "bestudio", "SKILL.md");
+    fs.appendFileSync(claudePath, "\nCustom user note\n");
+    const safeResync = installGlobalSkills(fakeHome);
+    assert.equal(safeResync.skipped.length, 1);
+    assert.equal(fs.readFileSync(claudePath, "utf8").includes("Custom user note"), true);
+
+    const forced = installGlobalSkills(fakeHome, { force: true });
+    assert.equal(forced.updated.length, 1);
+    assert.equal(fs.readFileSync(claudePath, "utf8").includes("Custom user note"), false);
+
+    // CLI end-to-end JSON commands against isolated HOME
+    const cliSync = spawnSync("node", [cliPath, "skill", "sync", "--global", "--json"], {
+      cwd: fakeHome,
+      env: { ...process.env, HOME: fakeHome },
+      encoding: "utf8",
+    });
+    assert.equal(cliSync.status, 0, cliSync.stderr);
+    const parsedSync = JSON.parse(cliSync.stdout);
+    assert.equal(parsedSync.success, true);
+    assert.equal(parsedSync.scope, "global");
+    assert.equal(parsedSync.agents.length, 4);
+
+    const cliStatus = spawnSync("node", [cliPath, "skill", "status", "--json"], {
+      cwd: fakeHome,
+      env: { ...process.env, HOME: fakeHome },
+      encoding: "utf8",
+    });
+    assert.equal(cliStatus.status, 0, cliStatus.stderr);
+    const parsedStatus = JSON.parse(cliStatus.stdout);
+    assert.equal(parsedStatus.installedCount, 4);
+    assert.equal(parsedStatus.allCurrent, true);
+
+    const authDoc = execFileSync("node", [cliPath, "skill", "show", "--ref", "auth-and-email"], {
+      cwd: fakeHome,
+      encoding: "utf8",
+    });
+    assert.equal(
+      authDoc,
+      fs.readFileSync(path.join(skillDirectory, "references", "auth-and-email.md"), "utf8")
+    );
   });
 });
