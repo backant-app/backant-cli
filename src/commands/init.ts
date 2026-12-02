@@ -2,6 +2,7 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import { installProjectSkills } from "../utils/skill-installer.js";
+import { registerLocalProject } from "../utils/project-registry.js";
 
 export const BACKANT_AGENTS_START = "<!-- BEGIN BACKANT INSTRUCTIONS -->";
 export const BACKANT_AGENTS_END = "<!-- END BACKANT INSTRUCTIONS -->";
@@ -119,7 +120,12 @@ Example:
 `)
   .action((name: string) => {
     try {
-      initializeProject(name);
+      const createdPath = initializeProject(name);
+      try {
+        registerLocalProject(createdPath);
+      } catch {
+        // Registry tracking is best-effort.
+      }
       console.log(`✔ BE Studio project initialized`);
       console.log(`✔ Default route ensured: GET /hello`);
       console.log(`✔ Backant agent instructions ensured: AGENTS.md`);

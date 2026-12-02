@@ -4,6 +4,10 @@ import path from "path";
 import { writeSnapshotToWorkspace } from "../utils/snapshot-writer.js";
 import { addTargetOptions, resolveConnection } from "../utils/connection.js";
 import {
+  readProjectTargets,
+  registerLocalProject,
+} from "../utils/project-registry.js";
+import {
   canonicalizeWorkspace,
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
@@ -120,10 +124,11 @@ export async function pullCommand(
     process.exit(1);
   }
 
+  let connection: ReturnType<typeof resolveConnection>;
   let apiUrl: string;
   let accessToken: string;
   try {
-    const connection = resolveConnection(options);
+    connection = resolveConnection(options);
     apiUrl = connection.apiUrl;
     accessToken = connection.accessToken;
   } catch (error: any) {
@@ -134,8 +139,10 @@ export async function pullCommand(
   // 2. Check project
   const projectRoot = options.projectRoot || process.cwd();
   const snapshotFile = loadSnapshotFile(projectRoot);
+  const targetLink = readProjectTargets(projectRoot)[connection.target];
+  const targetServerId = targetLink?.serverId || snapshotFile?.serverId;
 
-  if (!snapshotFile || !snapshotFile.serverId) {
+  if (!targetServerId) {
     console.error("✖ No snapshot file found or missing serverId");
     console.error("  Run `backant push` first to create snapshot");
     process.exit(1);
@@ -186,7 +193,7 @@ export async function pullCommand(
         apiUrl,
         accessToken,
         dom,
-        snapshotFile.serverId,
+        targetServerId,
         resolvedEnv
       );
 
@@ -261,6 +268,24 @@ export async function pullCommand(
     .relative(projectRoot, snapshotPath)
     .replace(/\\/g, "/");
   console.log(`✔ Snapshot updated: ${relativePath}`);
+
+  try {
+    registerLocalProject(projectRoot, {
+      target: connection.target,
+      link: {
+        apiUrl,
+        serverId: targetServerId,
+        env: resolvedEnv,
+        userId: connection.userId,
+        tenantId: connection.tenantId,
+        email: connection.email,
+        pulledAt: new Date().toISOString(),
+        hashes: existingSnapshot.hashes,
+      },
+    });
+  } catch {
+    // Registry update is best-effort.
+  }
 
   if (hasErrors) {
     process.exit(1);

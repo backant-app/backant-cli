@@ -16,7 +16,16 @@ import {
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
 import { validateProject } from "./validate.js";
-import { addTargetOptions, resolveConnection } from "../utils/connection.js";
+import {
+  addTargetOptions,
+  getServerDashboardUrl,
+  resolveConnection,
+} from "../utils/connection.js";
+import {
+  readProjectTargets,
+  registerLocalProject,
+  writeProjectTargetLink,
+} from "../utils/project-registry.js";
 
 // Helper function to scan routes in workspace format (with actionId or flowId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
@@ -400,6 +409,7 @@ export function generatePushSnapshot(
           file: {
             entry: routeJsonRelativePath,
           },
+          ...(routeJson.metadata && { metadata: routeJson.metadata }),
         });
         return;
       }
@@ -445,6 +455,7 @@ export function generatePushSnapshot(
         file: {
           entry: routeJsonRelativePath,
         },
+        ...(routeJson.metadata && { metadata: routeJson.metadata }),
       });
     });
   }
@@ -655,10 +666,11 @@ export async function pushCommand(
     process.exit(1);
   }
 
+  let connection: ReturnType<typeof resolveConnection>;
   let apiUrl: string;
   let accessToken: string;
   try {
-    const connection = resolveConnection(options);
+    connection = resolveConnection(options);
     apiUrl = connection.apiUrl;
     accessToken = connection.accessToken;
   } catch (error: any) {
@@ -716,8 +728,10 @@ export async function pushCommand(
     ? calculateDomainHash("models", snapshot.models)
     : undefined;
 
-  // 7. Load last known hashes from snapshot file
+  // 7. Load last known hashes (prefer per-target hashes to avoid cross-target conflicts)
   const snapshotFile = loadSnapshotFile(projectRoot);
+  const targetSavedHashes = readProjectTargets(projectRoot)[connection.target]?.hashes;
+  const sourceHashes = targetSavedHashes || snapshotFile?.hashes;
   const lastKnownHashes: {
     routes?: string;
     actions?: string;
@@ -725,18 +739,18 @@ export async function pushCommand(
     models?: string;
   } = {};
 
-  if (snapshotFile?.hashes) {
-    if (snapshotFile.hashes.routes) {
-      lastKnownHashes.routes = snapshotFile.hashes.routes;
+  if (sourceHashes) {
+    if (sourceHashes.routes) {
+      lastKnownHashes.routes = sourceHashes.routes;
     }
-    if (snapshotFile.hashes.actions) {
-      lastKnownHashes.actions = snapshotFile.hashes.actions;
+    if (sourceHashes.actions) {
+      lastKnownHashes.actions = sourceHashes.actions;
     }
-    if (snapshotFile.hashes.jobs) {
-      lastKnownHashes.jobs = snapshotFile.hashes.jobs;
+    if (sourceHashes.jobs) {
+      lastKnownHashes.jobs = sourceHashes.jobs;
     }
-    if (snapshotFile.hashes.models) {
-      lastKnownHashes.models = snapshotFile.hashes.models;
+    if (sourceHashes.models) {
+      lastKnownHashes.models = sourceHashes.models;
     }
   }
 
@@ -896,6 +910,29 @@ export async function pushCommand(
       .replace(/\\/g, "/");
     console.log(`✔ Snapshot saved: ${relativePath}`);
 
+    try {
+      const linkPayload = {
+        apiUrl,
+        serverId: resolvedServerId,
+        env: resolvedEnv,
+        userId: connection.userId,
+        tenantId: connection.tenantId,
+        email: connection.email,
+        pushedAt: snapshotToSave.pushedAt,
+        hashes: snapshotToSave.hashes,
+      };
+      if (deps) {
+        writeProjectTargetLink(projectRoot, connection.target, linkPayload);
+      } else {
+        registerLocalProject(projectRoot, {
+          target: connection.target,
+          link: linkPayload,
+        });
+      }
+    } catch {
+      // Target link / registry update is best-effort.
+    }
+
     // 11. Generate LiveModels if models exist
     if (snapshot.models && snapshot.models.length > 0) {
       console.log("📝 Generating LiveModels...");
@@ -967,6 +1004,10 @@ export async function pushCommand(
     }
 
     console.log("\n✔ Push completed successfully");
+    if (resolvedServerId) {
+      const urls = getServerDashboardUrl(apiUrl, resolvedServerId, resolvedEnv);
+      console.log(`  Studio: ${urls.studioUrl}`);
+    }
   } catch (error: any) {
     console.error("✖ Push failed");
     if (error.message) {

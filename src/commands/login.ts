@@ -152,9 +152,15 @@ async function loginRequest(
   return data;
 }
 
-function saveAuth(target: ReturnType<typeof getConnectionTarget>, apiUrl: string, loginResponse: LoginResponse): void {
+function saveAuth(
+  target: ReturnType<typeof getConnectionTarget>,
+  apiUrl: string,
+  email: string,
+  loginResponse: LoginResponse
+): void {
   saveAuthProfile(target, apiUrl, {
     accessToken: loginResponse.token,
+    email,
     userId: loginResponse.userId,
     tenantId: loginResponse.tenantId,
     loggedInAt: new Date().toISOString(),
@@ -186,7 +192,7 @@ async function loginCommand(options: {
     );
 
     // Save auth data
-    saveAuth(target, apiUrl, loginResponse);
+    saveAuth(target, apiUrl, credentials.email, loginResponse);
 
     console.log(
       `✔ Logged in to ${describeConnectionTarget(options)} as ${credentials.email}`

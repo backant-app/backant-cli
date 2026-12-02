@@ -11,14 +11,22 @@ import { logsCommand } from "./commands/logs.js";
 import { applicationAuthCommand } from "./commands/application-auth.js";
 import { secretsCommand } from "./commands/secrets.js";
 import { skillCommand } from "./commands/skill.js";
+import { whoamiCommand } from "./commands/whoami.js";
+import { statusCommand } from "./commands/status.js";
+import { uiCommand } from "./commands/ui.js";
+import { upgradeCommand } from "./commands/upgrade.js";
 import { getCliVersion } from "./utils/package-info.js";
+import { initUpdateNotifier } from "./utils/update-notifier.js";
+
+const cliVersion = getCliVersion();
+initUpdateNotifier(cliVersion);
 
 const program = new Command();
 
 program
   .name("backant")
   .description("Backant CLI")
-  .version(getCliVersion())
+  .version(cliVersion)
   .showHelpAfterError()
   .addHelpText("after", `
 Common workflow:
@@ -50,6 +58,10 @@ program.addCommand(logsCommand);
 program.addCommand(applicationAuthCommand);
 program.addCommand(secretsCommand);
 program.addCommand(skillCommand);
+program.addCommand(whoamiCommand);
+program.addCommand(statusCommand);
+program.addCommand(uiCommand);
+program.addCommand(upgradeCommand);
 
 program.parse(process.argv);
 
