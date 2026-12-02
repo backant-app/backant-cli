@@ -30,6 +30,7 @@ import {
   registerLocalProject,
   writeProjectTargetLink,
 } from "../utils/project-registry.js";
+import { handleApiErrorResponse, type BackantApiError } from "../utils/api-client.js";
 
 // Helper function to scan routes in workspace format (with actionId or flowId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
@@ -637,14 +638,32 @@ export async function pushSnapshot(
   let apiResponse: BackendApiResponse;
   try {
     apiResponse = (await response.json()) as BackendApiResponse;
-  } catch (error: any) {
-    throw new Error("Failed to parse response as JSON");
+  } catch {
+    throw await handleApiErrorResponse({
+      response,
+      nonJson: true,
+      apiUrl,
+      accessToken,
+      command: "push",
+      method: "POST",
+      endpointPath: "/system/snapshot/push",
+      defaultMessage: "Failed to parse response as JSON",
+      silentNotice: true,
+    });
   }
 
   if (!response.ok || !apiResponse.success) {
-    const errorMessage =
-      apiResponse.error || response.statusText || "Push failed";
-    throw new Error(errorMessage);
+    throw await handleApiErrorResponse({
+      response,
+      body: apiResponse,
+      apiUrl,
+      accessToken,
+      command: "push",
+      method: "POST",
+      endpointPath: "/system/snapshot/push",
+      defaultMessage: "Push failed",
+      silentNotice: true,
+    });
   }
 
   const results = apiResponse.results || {};
@@ -1029,9 +1048,17 @@ export async function pushCommand(
       console.log(`  Studio: ${urls.studioUrl}`);
     }
   } catch (error: any) {
-    console.error("✖ Push failed");
-    if (error.message) {
+    const apiErr = error as BackantApiError;
+    const statusSuffix = apiErr?.status ? ` (HTTP ${apiErr.status})` : "";
+    console.error(`✖ Push failed${statusSuffix}`);
+    if (error?.message) {
       console.error(`  ${error.message}`);
+    }
+    if (apiErr?.traceId) {
+      console.error(`  Trace ID: ${apiErr.traceId}`);
+    }
+    if (apiErr?.autoReportedCode) {
+      console.error(`\n📨 Automatically reported to Backant (${apiErr.autoReportedCode})`);
     }
     process.exit(1);
   }

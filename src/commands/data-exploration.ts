@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { addTargetOptions, resolveConnection } from "../utils/connection.js";
+import { handleApiErrorResponse } from "../utils/api-client.js";
 
 type Environment = "dev" | "staging" | "prod" | "test";
 export type Options = {
@@ -59,10 +60,30 @@ export async function request<T = any>(ctx: ReturnType<typeof context>, pathname
     throw new Error(`Network error: ${error?.message || "Failed to connect to BE Studio"}`);
   }
   let body: ApiResponse;
-  try { body = await response.json() as ApiResponse; }
-  catch { throw new Error(`BE Studio returned a non-JSON response (HTTP ${response.status}).`); }
+  try {
+    body = (await response.json()) as ApiResponse;
+  } catch {
+    throw await handleApiErrorResponse({
+      response,
+      nonJson: true,
+      apiUrl: ctx.apiUrl,
+      accessToken: ctx.token,
+      command: process.argv[2] || "data",
+      method: (init?.method || "GET").toUpperCase(),
+      endpointPath: pathname,
+    });
+  }
   if (!response.ok || body.success === false) {
-    throw new Error(body.error || `BE Studio request failed (HTTP ${response.status}).`);
+    throw await handleApiErrorResponse({
+      response,
+      body,
+      apiUrl: ctx.apiUrl,
+      accessToken: ctx.token,
+      command: process.argv[2] || "data",
+      method: (init?.method || "GET").toUpperCase(),
+      endpointPath: pathname,
+      defaultMessage: `BE Studio request failed (HTTP ${response.status}).`,
+    });
   }
   return body as T;
 }

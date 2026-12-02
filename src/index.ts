@@ -18,11 +18,81 @@ import { upgradeCommand } from "./commands/upgrade.js";
 import { accountsCommand } from "./commands/accounts.js";
 import { overviewCommand } from "./commands/overview.js";
 import { projectsCommand } from "./commands/projects.js";
+import { reportCommand } from "./commands/report.js";
+import { adminCommand } from "./commands/admin.js";
 import { getCliVersion } from "./utils/package-info.js";
 import { initUpdateNotifier } from "./utils/update-notifier.js";
+import {
+  getActiveAccount,
+  getValidSecretForAccount,
+} from "./utils/accounts-store.js";
+import {
+  DEFAULT_API_URL,
+  LOCAL_API_URL,
+  STAGING_API_URL,
+  type ConnectionTarget,
+} from "./utils/connection.js";
+import { reportCliCrash } from "./utils/error-reporter.js";
 
 const cliVersion = getCliVersion();
 initUpdateNotifier(cliVersion);
+
+let crashHandlingInProgress = false;
+
+function inferTargetFromArgv(argv: string[]): { target: ConnectionTarget; apiUrl: string } {
+  const args = argv.slice(2);
+  if (args.includes("--url") || args.some((a) => a.startsWith("--url="))) {
+    return { target: "custom:cli-arg", apiUrl: DEFAULT_API_URL };
+  }
+  if (args.includes("--local")) {
+    return { target: "local", apiUrl: LOCAL_API_URL };
+  }
+  if (args.includes("--staging")) {
+    return { target: "staging", apiUrl: STAGING_API_URL };
+  }
+  return { target: "cloud", apiUrl: DEFAULT_API_URL };
+}
+
+async function handleFatalCliCrash(error: unknown): Promise<never> {
+  if (crashHandlingInProgress) {
+    process.exit(1);
+  }
+  crashHandlingInProgress = true;
+
+  const errObj = error instanceof Error ? error : new Error(String(error));
+  process.stderr.write(`✖ Unexpected CLI error: ${errObj.message}\n`);
+  if (errObj.stack && process.env.DEBUG) {
+    process.stderr.write(`${errObj.stack}\n`);
+  }
+
+  try {
+    const inferred = inferTargetFromArgv(process.argv);
+    if (inferred.target === "cloud" || inferred.target === "staging" || inferred.target === "local") {
+      const account = getActiveAccount(inferred.target);
+      const secret = account ? await getValidSecretForAccount(account).catch(() => null) : null;
+      await reportCliCrash({
+        error,
+        command: process.argv[2],
+        argv: process.argv,
+        apiUrl: account?.apiUrl || inferred.apiUrl,
+        accessToken: secret?.accessToken,
+        target: inferred.target,
+      });
+    }
+  } catch {
+    // Reporting must never mask the crash exit code.
+  }
+
+  process.exit(1);
+}
+
+process.on("uncaughtException", (error) => {
+  void handleFatalCliCrash(error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  void handleFatalCliCrash(reason);
+});
 
 const program = new Command();
 
@@ -68,6 +138,12 @@ program.addCommand(projectsCommand);
 program.addCommand(statusCommand);
 program.addCommand(uiCommand);
 program.addCommand(upgradeCommand);
+program.addCommand(reportCommand);
+program.addCommand(adminCommand);
 
-program.parse(process.argv);
-
+await program.parseAsync(process.argv).catch((error) => {
+  if (error && typeof error === "object" && "exitCode" in error) {
+    process.exit(Number((error as { exitCode?: number }).exitCode ?? 1));
+  }
+  return handleFatalCliCrash(error);
+});

@@ -15,6 +15,7 @@ import {
   canonicalizeWorkspace,
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
+import { handleApiErrorResponse, type BackantApiError } from "../utils/api-client.js";
 
 interface PullResponse {
   success: boolean;
@@ -97,16 +98,32 @@ async function pullDomain(
   let apiResponse: PullResponse;
   try {
     apiResponse = (await response.json()) as PullResponse;
-  } catch (error: any) {
-    throw new Error("Failed to parse response as JSON");
+  } catch {
+    throw await handleApiErrorResponse({
+      response,
+      nonJson: true,
+      apiUrl,
+      accessToken,
+      command: "pull",
+      method: "GET",
+      endpointPath: "/system/snapshot/pull",
+      defaultMessage: "Failed to parse response as JSON",
+      silentNotice: true,
+    });
   }
 
   if (!response.ok || !apiResponse.success) {
-    const errorMessage =
-      apiResponse.error || response.statusText || "Pull failed";
-    const err = new Error(errorMessage) as Error & { status?: number };
-    err.status = response.status;
-    throw err;
+    throw await handleApiErrorResponse({
+      response,
+      body: apiResponse,
+      apiUrl,
+      accessToken,
+      command: "pull",
+      method: "GET",
+      endpointPath: "/system/snapshot/pull",
+      defaultMessage: "Pull failed",
+      silentNotice: true,
+    });
   }
 
   if (!apiResponse.data) {
@@ -247,9 +264,17 @@ export async function pullCommand(
         continue;
       }
 
-      console.error(`✖ Failed to pull ${dom} domain`);
+      const apiErr = error as BackantApiError;
+      const statusSuffix = apiErr?.status ? ` (HTTP ${apiErr.status})` : "";
+      console.error(`✖ Failed to pull ${dom} domain${statusSuffix}`);
       if (error.message) {
         console.error(`  ${error.message}`);
+      }
+      if (apiErr?.traceId) {
+        console.error(`  Trace ID: ${apiErr.traceId}`);
+      }
+      if (apiErr?.autoReportedCode) {
+        console.error(`\n📨 Automatically reported to Backant (${apiErr.autoReportedCode})`);
       }
       hasErrors = true;
     }

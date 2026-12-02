@@ -19,3 +19,7 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 ## Validate & deploy safely
 - Always run `backant validate` after changing Backant project files and fix any reported errors before finishing.
 - Do not run `backant push` or deploy unless the user explicitly asks to deploy/push, and confirm the target environment (`--env` / `--staging` / cloud) first.
+
+## Error reporting
+- Backant API 5xx errors and unexpected CLI crashes are automatically reported by the CLI; do not re-report an error that already printed a report code (e.g. `RPT-...`).
+- Use `backant report --type dx --summary "..."` only for DX/documentation gaps not captured automatically, and never include project files, schemas, or secrets without explicit user permission.

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Command } from "commander";
+import { reportApiPlatformError } from "./error-reporter.js";
 
 export const DEFAULT_API_URL = "https://api.backant.app";
 export const STAGING_API_URL = "https://staging-api.backant.app";
@@ -375,15 +376,31 @@ export async function fetchPlatformMe(
       success?: boolean;
       data?: PlatformMeProfile;
       error?: string;
+      traceId?: string;
     };
     if (!response.ok || body.success === false || !body.data) {
+      const errorMsg =
+        typeof body.error === "string" ? body.error : `HTTP ${response.status}`;
+      if (response.status >= 500) {
+        const traceId =
+          response.headers.get("x-backant-trace-id")?.trim() ||
+          (typeof body.traceId === "string" ? body.traceId : undefined);
+        await reportApiPlatformError({
+          apiUrl,
+          accessToken,
+          target: targetFromApiUrl(apiUrl),
+          command: process.argv[2] || "whoami",
+          method: "GET",
+          endpointPath: "/auth/me",
+          httpStatus: response.status,
+          traceId,
+          errorMessage: errorMsg,
+        });
+      }
       return {
         ok: false,
         status: response.status,
-        error:
-          typeof body.error === "string"
-            ? body.error
-            : `HTTP ${response.status}`,
+        error: errorMsg,
       };
     }
     return { ok: true, status: response.status, profile: body.data };
@@ -422,15 +439,31 @@ export async function fetchRemoteServers(
       success?: boolean;
       data?: RemoteServerInfo[];
       error?: string;
+      traceId?: string;
     };
     if (!response.ok || body.success === false) {
+      const errorMsg =
+        typeof body.error === "string" ? body.error : `HTTP ${response.status}`;
+      if (response.status >= 500) {
+        const traceId =
+          response.headers.get("x-backant-trace-id")?.trim() ||
+          (typeof body.traceId === "string" ? body.traceId : undefined);
+        await reportApiPlatformError({
+          apiUrl,
+          accessToken,
+          target: targetFromApiUrl(apiUrl),
+          command: process.argv[2] || "projects",
+          method: "GET",
+          endpointPath: "/system/servers",
+          httpStatus: response.status,
+          traceId,
+          errorMessage: errorMsg,
+        });
+      }
       return {
         ok: false,
         status: response.status,
-        error:
-          typeof body.error === "string"
-            ? body.error
-            : `HTTP ${response.status}`,
+        error: errorMsg,
       };
     }
     return {

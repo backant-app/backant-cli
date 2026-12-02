@@ -35,3 +35,10 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Do not push unless the user asks to deploy or push. Never target production unless the user explicitly requests it.
 - The CLI defaults to BE Studio Cloud. Check `backant push --help` for the current options before pushing.
 - After an explicitly requested push, report the selected environment and the CLI result.
+
+## Error Reporting
+
+- Backant API 5xx errors and unexpected CLI crashes are automatically reported when telemetry is enabled.
+- Never manually report an error that was already automatically reported.
+- Use `backant report --type dx` for undocumented DX or documentation problems not captured by the CLI.
+- Never attach project files, schemas, environment variables, or secrets without explicit user permission.
