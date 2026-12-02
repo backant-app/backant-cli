@@ -22,6 +22,7 @@ import {
   saveLastError,
   writeTelemetryConfig,
 } from "../src/utils/error-reporter.js";
+import { syncGlobalSkillsAfterUpgrade } from "../src/commands/upgrade.js";
 
 const execFileAsync = promisify(execFile);
 const CLI_BIN = path.resolve(process.cwd(), "bin/backant.js");
@@ -520,4 +521,18 @@ test("CLI commands: `report --dry-run --json`, `report config`, `--from-last-err
       server.close();
     }
   });
+});
+
+test("syncGlobalSkillsAfterUpgrade invokes `backant skill sync --global` and handles success/failure gracefully", () => {
+  const calls: Array<{ cmd: string; args: string[] }> = [];
+  const ok = syncGlobalSkillsAfterUpgrade(((cmd: string, args: string[]) => {
+    calls.push({ cmd, args });
+    return { status: 0 };
+  }) as any);
+  assert.equal(ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ["skill", "sync", "--global"]);
+
+  const failed = syncGlobalSkillsAfterUpgrade((() => ({ status: 1 })) as any);
+  assert.equal(failed, false);
 });

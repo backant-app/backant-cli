@@ -8,10 +8,30 @@ import {
   writeUpdateCache,
 } from "../utils/update-notifier.js";
 
-async function runUpgrade(options: {
+export interface UpgradeOptions {
   check?: boolean;
   force?: boolean;
-}): Promise<void> {
+  skillSync?: boolean;
+}
+
+export function syncGlobalSkillsAfterUpgrade(
+  spawnFn: typeof spawnSync = spawnSync,
+): boolean {
+  const backantCmd = process.platform === "win32" ? "backant.cmd" : "backant";
+  console.log("🔄 Syncing global AI coding agent skills...");
+  const syncResult = spawnFn(backantCmd, ["skill", "sync", "--global"], {
+    stdio: "inherit",
+  });
+  if (syncResult.status !== 0) {
+    console.warn(
+      "⚠ CLI upgraded, but global skill sync did not complete. Run `backant skill sync --global` manually.",
+    );
+    return false;
+  }
+  return true;
+}
+
+async function runUpgrade(options: UpgradeOptions): Promise<void> {
   const currentVersion = getCliVersion();
   console.log(`🔍 Checking npm registry for ${CLI_PACKAGE_NAME}...`);
 
@@ -27,6 +47,9 @@ async function runUpgrade(options: {
 
   if (!hasUpdate && !options.force) {
     console.log(`✔ ${CLI_PACKAGE_NAME} v${currentVersion} is already up to date.`);
+    if (!options.check && options.skillSync !== false) {
+      syncGlobalSkillsAfterUpgrade();
+    }
     return;
   }
 
@@ -56,10 +79,17 @@ async function runUpgrade(options: {
   }
 
   console.log(`✔ Upgraded ${CLI_PACKAGE_NAME} to v${latestVersion}`);
+
+  if (options.skillSync !== false) {
+    syncGlobalSkillsAfterUpgrade();
+  }
 }
 
 export const upgradeCommand = new Command("upgrade")
-  .description("Check for and install the latest version of backant-cli from npm")
+  .description(
+    "Check for and install the latest version of backant-cli from npm (automatically syncs global AI agent skills)",
+  )
   .option("--check", "Only check if a newer version is available without installing")
   .option("--force", "Reinstall latest even if already on the newest version")
-  .action((options: { check?: boolean; force?: boolean }) => runUpgrade(options));
+  .option("--no-skill-sync", "Skip syncing global AI coding agent skills after upgrading")
+  .action((options: UpgradeOptions) => runUpgrade(options));
