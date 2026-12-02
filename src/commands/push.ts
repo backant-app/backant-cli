@@ -19,8 +19,12 @@ import { validateProject } from "./validate.js";
 import {
   addTargetOptions,
   getServerDashboardUrl,
-  resolveConnection,
+  targetLabel,
 } from "../utils/connection.js";
+import {
+  type ResolvedAccountConnection,
+  resolveProjectConnection,
+} from "../utils/accounts-store.js";
 import {
   readProjectTargets,
   registerLocalProject,
@@ -237,9 +241,11 @@ function assertValidEnv(env: string): asserts env is PushEnv {
 export interface PushCommandOptions {
   force?: boolean;
   local?: boolean;
+  staging?: boolean;
   env?: string;
   url?: string;
   token?: string;
+  account?: string;
   projectRoot?: string;
 }
 
@@ -657,7 +663,7 @@ export async function pushCommand(
   options: PushCommandOptions = {},
   deps?: PushCommandDeps
 ): Promise<void> {
-  // 1. Resolve environment and target-scoped credentials.
+  // 1. Resolve environment
   const resolvedEnv = options.env || process.env.BESTUDIO_ENV || "dev";
   try {
     assertValidEnv(resolvedEnv);
@@ -666,11 +672,20 @@ export async function pushCommand(
     process.exit(1);
   }
 
-  let connection: ReturnType<typeof resolveConnection>;
+  // 2. Check project before resolving credentials so project-pinned accountId is enforced
+  const projectRoot = options.projectRoot || process.cwd();
+  const config = loadConfig(projectRoot);
+  if (!config) {
+    console.error("✖ Not a BE Studio project");
+    process.exit(1);
+  }
+
+  // 3. Resolve target & account (enforces project-pinned accountId with zero silent fallback)
+  let connection: ResolvedAccountConnection;
   let apiUrl: string;
   let accessToken: string;
   try {
-    connection = resolveConnection(options);
+    connection = await resolveProjectConnection({ options, projectRoot });
     apiUrl = connection.apiUrl;
     accessToken = connection.accessToken;
   } catch (error: any) {
@@ -678,13 +693,16 @@ export async function pushCommand(
     process.exit(1);
   }
 
-  // 2. Check project
-  const projectRoot = options.projectRoot || process.cwd();
-  const config = loadConfig(projectRoot);
-  if (!config) {
-    console.error("✖ Not a BE Studio project");
-    process.exit(1);
-  }
+  // Display Deployment Target banner so humans & AI agents always see exact destination
+  const accountDisplay = connection.accountLabel
+    ? `${connection.accountLabel}${connection.email ? ` (${connection.email})` : ""}`
+    : connection.email || "Explicit token";
+  console.log("Deployment target:");
+  console.log(`  Account:     ${accountDisplay}`);
+  console.log(`  Project:     ${config.name}`);
+  console.log(`  Target:      ${targetLabel(connection.target)} (${apiUrl})`);
+  console.log(`  Environment: ${resolvedEnv}`);
+  console.log("");
 
   // 3. Canonical format check (unless --force)
   if (!options.force) {
@@ -915,6 +933,8 @@ export async function pushCommand(
         apiUrl,
         serverId: resolvedServerId,
         env: resolvedEnv,
+        accountId: connection.accountId,
+        accountLabel: connection.accountLabel,
         userId: connection.userId,
         tenantId: connection.tenantId,
         email: connection.email,
@@ -1026,6 +1046,10 @@ export const pushCommandDefinition = addTargetOptions(
     .option(
       "--env <env>",
       "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+    )
+    .option(
+      "--account <account>",
+      "Account ID, label (e.g. Work), or email to use / relink for this push"
     )
     .option(
       "--token <token>",

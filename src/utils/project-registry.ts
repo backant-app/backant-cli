@@ -22,6 +22,8 @@ export interface ProjectTargetLink {
   apiUrl: string;
   serverId?: string;
   env?: string;
+  accountId?: string;
+  accountLabel?: string;
   userId?: string;
   tenantId?: string;
   email?: string;
@@ -355,6 +357,8 @@ export function registerLocalProject(
       apiUrl: t.apiUrl,
       serverId: t.serverId,
       env: t.env,
+      accountId: t.accountId,
+      accountLabel: t.accountLabel,
       userId: t.userId,
       tenantId: t.tenantId,
       email: t.email,

@@ -2,7 +2,11 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import { writeSnapshotToWorkspace } from "../utils/snapshot-writer.js";
-import { addTargetOptions, resolveConnection } from "../utils/connection.js";
+import { addTargetOptions } from "../utils/connection.js";
+import {
+  type ResolvedAccountConnection,
+  resolveProjectConnection,
+} from "../utils/accounts-store.js";
 import {
   readProjectTargets,
   registerLocalProject,
@@ -53,9 +57,11 @@ function loadConfig(projectRoot: string): { autoFormat?: boolean } | null {
 
 export interface PullCommandOptions {
   local?: boolean;
+  staging?: boolean;
   env?: string;
   url?: string;
   token?: string;
+  account?: string;
   projectRoot?: string;
 }
 
@@ -124,11 +130,13 @@ export async function pullCommand(
     process.exit(1);
   }
 
-  let connection: ReturnType<typeof resolveConnection>;
+  const projectRoot = options.projectRoot || process.cwd();
+
+  let connection: ResolvedAccountConnection;
   let apiUrl: string;
   let accessToken: string;
   try {
-    connection = resolveConnection(options);
+    connection = await resolveProjectConnection({ options, projectRoot });
     apiUrl = connection.apiUrl;
     accessToken = connection.accessToken;
   } catch (error: any) {
@@ -137,7 +145,6 @@ export async function pullCommand(
   }
 
   // 2. Check project
-  const projectRoot = options.projectRoot || process.cwd();
   const snapshotFile = loadSnapshotFile(projectRoot);
   const targetLink = readProjectTargets(projectRoot)[connection.target];
   const targetServerId = targetLink?.serverId || snapshotFile?.serverId;
@@ -276,6 +283,8 @@ export async function pullCommand(
         apiUrl,
         serverId: targetServerId,
         env: resolvedEnv,
+        accountId: connection.accountId,
+        accountLabel: connection.accountLabel,
         userId: connection.userId,
         tenantId: connection.tenantId,
         email: connection.email,
@@ -302,6 +311,10 @@ export const pullCommandDefinition = addTargetOptions(
     .option(
       "--env <env>",
       "Environment on the selected target (default: BESTUDIO_ENV or dev)"
+    )
+    .option(
+      "--account <account>",
+      "Account ID, label (e.g. Work), or email to use for this pull"
     )
     .option(
       "--token <token>",

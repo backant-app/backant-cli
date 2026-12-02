@@ -3,10 +3,13 @@ import {
   fetchPlatformMe,
   fetchRemoteServers,
   getServerDashboardUrl,
-  listSavedAuthProfiles,
   targetLabel,
-  updateSavedProfileEmail,
 } from "../utils/connection.js";
+import {
+  getValidSecretForAccount,
+  listAccounts,
+  updateAccountEmail,
+} from "../utils/accounts-store.js";
 import {
   findBackantProjectRoot,
   readLocalProjectSummary,
@@ -34,11 +37,13 @@ async function runStatus(options: StatusOptions): Promise<void> {
     process.exit(1);
   }
 
-  const savedProfiles = listSavedAuthProfiles();
+  const savedAccounts = listAccounts();
   const remoteMatches: Array<{
     target: string;
     label: string;
     apiUrl: string;
+    accountId: string;
+    accountLabel: string;
     email?: string;
     userId?: string;
     serverId: string;
@@ -50,31 +55,36 @@ async function runStatus(options: StatusOptions): Promise<void> {
 
   if (!options.offline) {
     await Promise.all(
-      savedProfiles.map(async (profile) => {
+      savedAccounts.map(async (acc) => {
+        const secret = await getValidSecretForAccount(acc);
+        if (!secret?.accessToken) return;
+
         const [meRes, serversRes] = await Promise.all([
-          fetchPlatformMe(profile.apiUrl, profile.accessToken),
-          fetchRemoteServers(profile.apiUrl, profile.accessToken),
+          fetchPlatformMe(acc.apiUrl, secret.accessToken),
+          fetchRemoteServers(acc.apiUrl, secret.accessToken),
         ]);
 
-        const email = meRes.ok ? meRes.profile?.email || profile.email : profile.email;
+        const email = meRes.ok ? meRes.profile?.email || acc.email : acc.email;
         if (meRes.ok && meRes.profile?.email) {
-          updateSavedProfileEmail(profile.target, profile.apiUrl, meRes.profile.email);
+          updateAccountEmail(acc.id, meRes.profile.email);
         }
 
         if (serversRes.ok && serversRes.servers) {
           for (const srv of serversRes.servers) {
             const linked = summary.targets.some(
-              (t) => t.serverId === srv.id && t.target === profile.target
+              (t) => t.serverId === srv.id && t.target === acc.target
             );
             const nameMatch = srv.name === summary.name;
             if (linked || nameMatch) {
-              const urls = getServerDashboardUrl(profile.apiUrl, srv.id, "dev");
+              const urls = getServerDashboardUrl(acc.apiUrl, srv.id, "dev");
               remoteMatches.push({
-                target: profile.target,
-                label: targetLabel(profile.target),
-                apiUrl: profile.apiUrl,
+                target: acc.target,
+                label: targetLabel(acc.target),
+                apiUrl: acc.apiUrl,
+                accountId: acc.id,
+                accountLabel: acc.label,
                 email,
-                userId: meRes.profile?.id || profile.userId,
+                userId: meRes.profile?.id || acc.userId,
                 serverId: srv.id,
                 serverName: srv.name,
                 detailsUrl: urls.detailsUrl,
@@ -120,13 +130,22 @@ async function runStatus(options: StatusOptions): Promise<void> {
     console.log("  (none yet — run `backant push` or `backant push --staging`)");
   } else {
     for (const t of summary.targets) {
-      const profile = savedProfiles.find((p) => p.target === t.target);
-      const account =
-        t.email || profile?.email || t.userId || profile?.userId || "unknown account";
+      const pinned = t.accountId
+        ? savedAccounts.find((a) => a.id === t.accountId)
+        : savedAccounts.find((a) => a.target === t.target && a.isActive) ||
+          savedAccounts.find((a) => a.target === t.target);
+      const labelPrefix = t.accountLabel || pinned?.label;
+      const emailOrId = t.email || pinned?.email || t.userId || pinned?.userId;
+      const account = labelPrefix
+        ? `${labelPrefix}${emailOrId ? ` (${emailOrId})` : ""}`
+        : emailOrId || "unknown account";
+      const missingWarning =
+        t.accountId && !pinned ? " [pinned account signed out]" : "";
+
       console.log(`  • ${t.label} (${t.apiUrl})`);
       console.log(`    Server ID: ${t.serverId || "unlinked"}`);
       console.log(`    Env:       ${t.env || "dev"}`);
-      console.log(`    Account:   ${account}`);
+      console.log(`    Account:   ${account}${missingWarning}`);
       if (t.pushedAt) {
         console.log(`    Last Push: ${t.pushedAt}`);
       }
@@ -149,7 +168,7 @@ async function runStatus(options: StatusOptions): Promise<void> {
           `  ✔ ${match.label}: ${match.serverName} (${match.serverId})`
         );
         console.log(
-          `    Account: ${match.email || match.userId || "unknown"}`
+          `    Account: ${match.accountLabel}${match.email ? ` (${match.email})` : ""}`
         );
         console.log(`    Studio:  ${match.studioUrl}`);
       }
