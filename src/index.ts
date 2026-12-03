@@ -21,6 +21,7 @@ import { overviewCommand } from "./commands/overview.js";
 import { projectsCommand } from "./commands/projects.js";
 import { reportCommand } from "./commands/report.js";
 import { adminCommand } from "./commands/admin.js";
+import { storageCommand } from "./commands/storage.js";
 import { getCliVersion } from "./utils/package-info.js";
 import { initUpdateNotifier } from "./utils/update-notifier.js";
 import {
@@ -143,6 +144,7 @@ program.addCommand(uiCommand);
 program.addCommand(upgradeCommand);
 program.addCommand(reportCommand);
 program.addCommand(adminCommand);
+program.addCommand(storageCommand);
 
 await program.parseAsync(process.argv).catch((error) => {
   if (error && typeof error === "object" && "exitCode" in error) {

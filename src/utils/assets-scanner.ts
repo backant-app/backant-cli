@@ -6,7 +6,7 @@ export interface AssetsConfig {
   defaultProvider?: string;
   providers: {
     [providerName: string]: {
-      type: "internal" | "s3" | "custom";
+      type: "internal" | "backant" | "r2" | "s3" | "custom";
       configByEnv?: {
         dev?: Record<string, unknown>;
         staging?: Record<string, unknown>;

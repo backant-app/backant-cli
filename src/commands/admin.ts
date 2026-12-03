@@ -65,7 +65,7 @@ interface AdminReportSummary {
 
 async function adminApiRequest<T>(input: {
   options: AdminCommonOptions;
-  method: "GET" | "PATCH";
+  method: "GET" | "PATCH" | "POST" | "PUT";
   pathname: string;
   body?: Record<string, unknown>;
 }): Promise<T> {
@@ -346,6 +346,130 @@ const reportsSubcommand = new Command("reports")
   .addCommand(resolveCommand)
   .addCommand(updateCommand);
 
+const storageStatusCommand = addTargetOptions(
+  new Command("status")
+    .description("Show platform storage provider configuration, health, and usage breakdown")
+    .option("--account <account>", "Admin account ID, label, or email")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Output JSON"),
+).action(async (options: AdminCommonOptions) => {
+  try {
+    const data = await adminApiRequest<any>({
+      options,
+      method: "GET",
+      pathname: "/system/admin/storage/overview",
+    });
+    if (options.json) {
+      console.log(JSON.stringify({ success: true, data }, null, 2));
+      return;
+    }
+    const cfg = data.config;
+    const custH = data.health.customerBucket;
+    const platH = data.health.platformBucket;
+    console.log(`Active Provider:   ${String(cfg.activeProvider).toUpperCase()}${cfg.fallbackActive ? " (FALLBACK)" : ""}`);
+    if (cfg.fallbackReason) console.log(`Fallback Reason:   ${cfg.fallbackReason}`);
+    console.log(`Customer Bucket:   ${custH.bucket || "—"} (${custH.ok ? `OK ${custH.latencyMs}ms` : `ERR: ${custH.error}`})`);
+    console.log(`Platform Bucket:   ${platH.bucket || "—"} (${platH.ok ? `OK ${platH.latencyMs}ms` : `ERR: ${platH.error}`})`);
+    console.log(`Customer Usage:    ${data.usage.customerUsage.assets} assets (${data.usage.customerUsage.bytes} bytes)`);
+    console.log(`Platform Owner:    ${data.usage.platformOwnerUsage.assets} assets (${data.usage.platformOwnerUsage.bytes} bytes)`);
+    console.log(`Platform System:   ${data.platformSystemUsage.totalFiles} files (${data.platformSystemUsage.totalBytes} bytes)`);
+    console.log(`Legacy Local:      ${data.usage.legacyLocalAssetsCount} assets (${data.usage.legacyLocalBytes} bytes)`);
+    console.log(`24h Operations:    ${data.operations24h.totalOps} total, ${data.operations24h.errorOps} errors (${data.operations24h.errorRatePercent}%)`);
+  } catch (error) {
+    handleCommandError(error, options.json);
+  }
+});
+
+const storageHealthCommand = addTargetOptions(
+  new Command("health")
+    .description("Run live connectivity check against active storage buckets")
+    .option("--account <account>", "Admin account ID, label, or email")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Output JSON"),
+).action(async (options: AdminCommonOptions) => {
+  try {
+    const data = await adminApiRequest<any>({
+      options,
+      method: "POST",
+      pathname: "/system/admin/storage/health-check",
+      body: {},
+    });
+    if (options.json) {
+      console.log(JSON.stringify({ success: true, data }, null, 2));
+      return;
+    }
+    console.log(data.ok ? "✔ Storage connectivity OK" : "✖ Storage health check failed");
+    console.log(`  Customer bucket: ${data.customerBucket.ok ? "OK" : "FAIL"} (${data.customerBucket.latencyMs}ms)`);
+    console.log(`  Platform bucket: ${data.platformBucket.ok ? "OK" : "FAIL"} (${data.platformBucket.latencyMs}ms)`);
+  } catch (error) {
+    handleCommandError(error, options.json);
+  }
+});
+
+const storageCorsSyncCommand = addTargetOptions(
+  new Command("cors-sync")
+    .description("Apply recommended browser-upload CORS rules to the active R2/S3 customer bucket")
+    .option("--origin <origin...>", "Additional allowed origins to include")
+    .option("--account <account>", "Admin account ID, label, or email")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Output JSON"),
+).action(async (options: AdminCommonOptions & { origin?: string[] }) => {
+  try {
+    const data = await adminApiRequest<any>({
+      options,
+      method: "PUT",
+      pathname: "/system/admin/storage/cors",
+      body: options.origin?.length ? { extraOrigins: options.origin } : {},
+    });
+    if (options.json) {
+      console.log(JSON.stringify({ success: true, data }, null, 2));
+      return;
+    }
+    console.log(`✔ Synchronized CORS policy on ${data.provider.toUpperCase()} bucket "${data.bucket}"`);
+  } catch (error) {
+    handleCommandError(error, options.json);
+  }
+});
+
+const storageMigrateCommand = addTargetOptions(
+  new Command("migrate")
+    .description("Migrate legacy local-disk assets into Cloudflare R2/S3 (dry-run by default)")
+    .option("--apply", "Execute actual migration (without this flag runs dry-run only)")
+    .option("--limit <n>", "Maximum assets per batch (default: 100)", "100")
+    .option("--account <account>", "Admin account ID, label, or email")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Output JSON"),
+).action(async (options: AdminCommonOptions & { apply?: boolean; limit?: string }) => {
+  try {
+    const data = await adminApiRequest<any>({
+      options,
+      method: "POST",
+      pathname: "/system/admin/storage/migrate-legacy",
+      body: {
+        dryRun: !options.apply,
+        limit: Number(options.limit || 100),
+      },
+    });
+    if (options.json) {
+      console.log(JSON.stringify({ success: true, data }, null, 2));
+      return;
+    }
+    console.log(
+      `${data.dryRun ? "[DRY-RUN]" : "[MIGRATED]"} target=${data.targetProvider} scanned=${data.scanned} migrated=${data.migrated} wouldMigrate=${data.wouldMigrate} missingLocal=${data.missingLocal} failed=${data.failed}`
+    );
+  } catch (error) {
+    handleCommandError(error, options.json);
+  }
+});
+
+const storageAdminSubcommand = new Command("storage")
+  .description("Inspect and administer Backant platform storage (Cloudflare R2)")
+  .addCommand(storageStatusCommand)
+  .addCommand(storageHealthCommand)
+  .addCommand(storageCorsSyncCommand)
+  .addCommand(storageMigrateCommand);
+
 export const adminCommand = new Command("admin")
   .description("Platform administrator commands")
-  .addCommand(reportsSubcommand);
+  .addCommand(reportsSubcommand)
+  .addCommand(storageAdminSubcommand);

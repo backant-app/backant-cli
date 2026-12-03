@@ -726,12 +726,12 @@ function validateAssets(
       const provider = assets.providers[providerName];
       if (
         !provider.type ||
-        !["internal", "s3", "custom"].includes(provider.type)
+        !["internal", "backant", "r2", "s3", "custom"].includes(provider.type)
       ) {
         addError(
           ctx,
           "assets/storage.json",
-          `Provider "${providerName}" must have type: "internal" | "s3" | "custom"`
+          `Provider "${providerName}" must have type: "internal" | "backant" | "r2" | "s3" | "custom"`
         );
         return false;
       }
@@ -1614,15 +1614,16 @@ function checkCodeServiceUsage(
     }
   }
 
-  const assetsMatch = code.match(/\bassets\.(create|get|getUrl|getMetadata|list)\b/);
+  const assetsMatch = code.match(/\bassets\.(create|get|getUrl|getSignedUrl|getUploadUrl|getMetadata|delete|list)\b/);
   if (assetsMatch) {
-    const assetsEnabled =
-      assetsConfig?.enabled === true || config.assets?.enabled === true;
-    if (!assetsEnabled) {
+    // Built-in storage is enabled by default unless explicitly disabled
+    const explicitlyDisabled =
+      assetsConfig?.enabled === false || config.assets?.enabled === false;
+    if (explicitlyDisabled) {
       addError(
         ctx,
         fileLabel,
-        `uses assets.${assetsMatch[1]} but assets service is not enabled in config`
+        `uses assets.${assetsMatch[1]} but assets service is disabled in config`
       );
     }
   }
