@@ -38,6 +38,7 @@ const requiredFiles = [
   "skills/bestudio/global-entrypoint.md",
   "skills/bestudio/references/project-definitions.md",
   "skills/bestudio/references/auth-and-email.md",
+  "skills/bestudio/references/storage.md",
 ];
 const missingFiles = requiredFiles.filter((file) => !packedFiles.has(file));
 

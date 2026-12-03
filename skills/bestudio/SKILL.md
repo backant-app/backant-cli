@@ -14,6 +14,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 - The installed CLI is authoritative for available commands. Do not assume a command exists because another platform has it.
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.
 - For application auth templates, BYOP email, organizations, data/custom policies, and admin vs runtime APIs, use `references/auth-and-email.md` and `be-studio-backend/docs/application-user-management.md`.
+- For zero-config built-in Storage (Cloudflare R2 presigned/multipart uploads, `auth.storage`, `ctx.assets`, and `backant storage`), use `references/storage.md`.
 
 ## Make focused changes
 
