@@ -1,10 +1,27 @@
 # Backant Built-in Storage (Cloudflare R2)
 
-Backant includes zero-config built-in object storage backed by **Cloudflare R2**. Customers and projects never need a Cloudflare account or R2 credentials — every project environment (`dev`, `staging`, `prod`) is isolated automatically under `tenants/{tenantId}/projects/{serverId}/envs/{env}/assets/{assetId}`.
+Backant includes **zero-config built-in object storage** backed by Cloudflare R2.
 
-## 1. Frontend & Client Apps (`@backant-app/auth-sdk`)
+## Critical Rules for AI Coding Agents
+- **NEVER** ask the user to create a Cloudflare account, R2 bucket, or R2/S3 credentials for normal Backant projects. Built-in storage works automatically out of the box.
+- **NEVER** install `@aws-sdk/client-s3` or embed storage keys in a customer frontend.
+- **NEVER** proxy large file binaries through custom JSON endpoints when direct presigned uploads are available.
+- Always use `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (`auth.storage.*`), `ctx.assets.*` in Backant actions/flows/jobs, or `backant storage` in the CLI.
 
-Files upload directly from the browser to Cloudflare R2 using short-lived presigned URLs issued by Backant BE (binaries do not pass through the backend):
+## How Direct Frontend-to-R2 Uploads Work (3 Steps)
+1. **Presign (Backant BE)**: Frontend sends metadata only (`filename`, `mimeType`, `size`, `visibility`) with the user's `Authorization: Bearer <token>` to Backant BE. Backant verifies auth, MIME safety, and project quota, then returns a short-lived signed `PUT` URL scoped strictly to `tenants/{tenantId}/projects/{serverId}/envs/{env}/assets/{assetId}`.
+2. **Direct PUT (Cloudflare R2)**: Browser uploads the binary directly to Cloudflare R2 (automatically split into multipart chunks when `> 10 MB`). File bytes do not pass through the Backant Node.js server.
+3. **Complete (Backant BE)**: Frontend calls `/complete`; Backant runs `HEAD` on R2 to verify actual uploaded bytes against quota and registers the `AssetRecord`.
+
+## 1. Frontend Integration (`@backant-app/auth-sdk`)
+
+Install in any frontend project (React, Next.js, Vite, Vue, etc.):
+
+```bash
+npm install @backant-app/auth-sdk@latest
+```
+
+Usage:
 
 ```ts
 import { createAuthSDK } from "@backant-app/auth-sdk";
@@ -12,46 +29,55 @@ import { createAuthSDK } from "@backant-app/auth-sdk";
 const auth = createAuthSDK({
   baseUrl: "https://api.backant.app",
   serverId: "<serverId>",
-  env: "prod",
+  env: "prod", // "dev" | "staging" | "prod"
 });
 
-// Upload a File or Blob (<= 10 MB: single presigned PUT; > 10 MB: automatic multipart)
-const { data: asset } = await auth.storage.upload(file, {
+// Ensure user is authenticated (via auth.login / OAuth / magic link)
+// Upload a File or Blob (single PUT <= 10 MB, automatic multipart > 10 MB)
+const { success, data: asset, error } = await auth.storage.upload(file, {
   visibility: "private", // "private" | "public" | "restricted"
-  onProgress: (percent) => console.log(`${percent}%`),
+  onProgress: (percent) => console.log(`Upload ${percent}%`),
 });
 
 // Get a short-lived signed download URL (direct R2 GET)
 const { data: signed } = await auth.storage.getSignedUrl(asset.id, {
-  download: true,
+  download: true, // true => Content-Disposition: attachment
+  expiresInSeconds: 300,
 });
+
+// Public assets can also use the stable serve URL (supports HTTP 206 Range streaming for audio/video)
+const publicUrl = auth.storage.getAssetServeUrl(asset.id);
 
 // List or delete assets scoped to the signed-in app user / organization
 const { data: list } = await auth.storage.list({ type: "image", limit: 50 });
 await auth.storage.delete(asset.id);
 ```
 
-Runtime endpoints under `/:serverId/:env/storage`:
+### Runtime HTTP Endpoints (`/:serverId/:env/storage`)
+Accepts Application Auth session Bearer tokens (plus optional `x-organization-id`) or Platform Owner JWTs:
 - `POST /uploads/presign`, `POST /uploads/:uploadId/complete`
 - `POST /uploads/multipart/init`, `POST /uploads/multipart/:uploadId/parts`, `POST /uploads/multipart/:uploadId/complete`, `POST /uploads/multipart/:uploadId/abort`
 - `GET /assets`, `GET /assets/:assetId`, `POST /assets/:assetId/signed-url`, `DELETE /assets/:assetId`
-- Serve / HTTP 206 Byte-Range streaming: `GET /api/assets/:assetId` (optional `?download=1` or `?redirect=1`)
+- Serve / Range streaming: `GET /api/assets/:assetId` (optional `?download=1` or `?redirect=1`)
 
 ## 2. Backend Actions, Flows & Jobs (`ctx.assets`)
 
-Built-in storage is enabled by default (no `assets/storage.json` required unless overriding):
+Built-in storage is enabled by default — no `assets/storage.json` is needed unless customizing providers:
 
 ```ts
 const saved = await ctx.assets.create(
   { buffer, mimeType: "image/png" },
   { visibility: "private", metadata: { filename: "avatar.png" } }
 );
+
 const signed = await ctx.assets.getSignedUrl(saved.id, { expiresInSeconds: 300 });
-const uploadTicket = await ctx.assets.getUploadUrl({
-  filename: "video.mp4",
+const ticket = await ctx.assets.getUploadUrl({
+  filename: "recording.mp4",
   mimeType: "video/mp4",
-  size: 1024 * 1024,
+  size: 20 * 1024 * 1024,
+  visibility: "private",
 });
+const files = await ctx.assets.list({ type: "image", limit: 20 });
 await ctx.assets.delete(saved.id);
 ```
 
@@ -66,4 +92,4 @@ backant storage quota --env prod
 backant storage delete <assetId> --env dev
 ```
 
-Platform admins can inspect global storage status and migrations via `backant admin storage status|health|cors-sync|migrate`.
+Platform admins can inspect global R2 status and run safe legacy migrations via `backant admin storage status|health|cors-sync|migrate`.

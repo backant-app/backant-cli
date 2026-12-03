@@ -18,6 +18,7 @@ const skillDocuments: Record<string, string> = {
   main: "SKILL.md",
   "project-definitions": path.join("references", "project-definitions.md"),
   "auth-and-email": path.join("references", "auth-and-email.md"),
+  storage: path.join("references", "storage.md"),
 };
 
 export function readSkillDocument(reference: string = "main"): string {
@@ -108,7 +109,7 @@ function runSkillSync(options: { global?: boolean; force?: boolean; json?: boole
 
 const showCommand = new Command("show")
   .description("Print a bundled Backant agent skill document")
-  .option("--ref <name>", "Skill document to print (project-definitions, auth-and-email)")
+  .option("--ref <name>", "Skill document to print (project-definitions, auth-and-email, storage)")
   .action((options: { ref?: string }) => {
     try {
       process.stdout.write(readSkillDocument(options.ref ?? "main"));

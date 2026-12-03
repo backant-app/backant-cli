@@ -11,6 +11,7 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 1. Before creating or changing Backant definitions, run `backant skill show` and follow the workflow and safety instructions printed by the installed CLI.
 2. When creating or editing models, routes, actions, jobs, or Flows, run `backant skill show --ref project-definitions`.
 3. When configuring application auth, MFA, OAuth, organizations, or BYOP email, run `backant skill show --ref auth-and-email`.
+4. When implementing file uploads, downloads, media assets, presigned/multipart URLs, or built-in Storage (frontend SDK, actions/flows, or CLI), run `backant skill show --ref storage`.
 
 ## Starting in a new or empty folder
 - If `bestudio.config.json` does not exist yet in the target folder, initialize the Backant project with `backant init <project-name>` (or `backant init .` inside an existing directory).
