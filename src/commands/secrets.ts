@@ -70,7 +70,7 @@ targetOptions(
       : ctx.apiUrl.includes("localhost") || ctx.apiUrl.includes("127.0.0.1")
         ? "http://localhost:3000"
         : "https://app.backant.app";
-    const link = `${appBase}/backend-studio/settings?serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}&tab=email-secrets&missing=${encodeURIComponent(name)}`;
+    const link = `${appBase}/connect/secret?serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}&key=${encodeURIComponent(name)}`;
     console.log(`Secret ${name} is not configured for ${ctx.env}.`);
     console.log(`Open this link to link from your Account Vault or add it:\n  ${link}`);
 
