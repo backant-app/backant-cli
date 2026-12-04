@@ -161,7 +161,6 @@ export async function checkForUpdate(
 function shouldSuppressNotice(argv: string[]): boolean {
   if (process.env.BACKANT_NO_UPDATE_NOTIFIER === "1") return true;
   if (process.env.CI === "true" || process.env.CI === "1") return true;
-  if (!process.stderr.isTTY) return true;
   if (argv.includes("--json")) return true;
   if (argv.includes("upgrade")) return true;
   return false;
