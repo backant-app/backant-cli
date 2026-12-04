@@ -37,6 +37,8 @@ export interface RegisteredProjectEntry {
   path: string;
   name: string;
   lastSeenAt: string;
+  activeTarget?: ConnectionTarget;
+  activeEnv?: string;
   targets?: Record<string, ProjectTargetLink>;
 }
 
@@ -61,6 +63,8 @@ export interface LocalProjectSummary {
     jobs: number;
     services: number;
   };
+  activeTarget?: ConnectionTarget;
+  activeEnv?: string;
   targets: Array<
     ProjectTargetLink & {
       label: string;
@@ -180,6 +184,52 @@ function writeGlobalRegistry(registry: GlobalRegistryFile): void {
 
 export function loadRegisteredProjects(): RegisteredProjectEntry[] {
   return readGlobalRegistry().projects;
+}
+
+export function getProjectActiveSelection(
+  projectRoot: string
+): { activeTarget?: ConnectionTarget; activeEnv?: string } {
+  const resolved = path.resolve(projectRoot);
+  const entry = readGlobalRegistry().projects.find((p) => p.path === resolved);
+  return {
+    activeTarget: entry?.activeTarget,
+    activeEnv: entry?.activeEnv,
+  };
+}
+
+export function setProjectActiveSelection(
+  projectRoot: string,
+  target: ConnectionTarget,
+  env?: string
+): RegisteredProjectEntry {
+  const resolved = path.resolve(projectRoot);
+  const registry = readGlobalRegistry();
+  const idx = registry.projects.findIndex((p) => p.path === resolved);
+  const now = new Date().toISOString();
+  const normalizedEnv = env && ["dev", "staging", "prod"].includes(env) ? env : undefined;
+
+  if (idx >= 0) {
+    registry.projects[idx] = {
+      ...registry.projects[idx],
+      activeTarget: target,
+      ...(normalizedEnv ? { activeEnv: normalizedEnv } : {}),
+      lastSeenAt: now,
+    };
+    writeGlobalRegistry(registry);
+    return registry.projects[idx];
+  }
+
+  const summary = readLocalProjectSummary(resolved);
+  const entry: RegisteredProjectEntry = {
+    path: resolved,
+    name: summary?.name || path.basename(resolved),
+    lastSeenAt: now,
+    activeTarget: target,
+    ...(normalizedEnv ? { activeEnv: normalizedEnv } : {}),
+  };
+  registry.projects.push(entry);
+  writeGlobalRegistry(registry);
+  return entry;
 }
 
 function countMatchingFiles(dir: string, filename: string): number {

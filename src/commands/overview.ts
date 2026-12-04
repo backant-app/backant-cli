@@ -24,6 +24,7 @@ import { getPreferredCredentialBackend } from "../utils/keychain.js";
 import { getCliVersion } from "../utils/package-info.js";
 import {
   findBackantProjectRoot,
+  getProjectActiveSelection,
   loadRegisteredProjects,
   readLocalProjectSummary,
   registerLocalProject,
@@ -405,8 +406,16 @@ export async function buildUnifiedOverview(options: {
         t === "cloud" ? 0 : t === "staging" ? 1 : t === "local" ? 2 : 3;
       enrichedTargets.sort((a, b) => rank(a.target) - rank(b.target));
 
+      const selection = getProjectActiveSelection(summary.path);
+      const fallbackTarget = enrichedTargets[0]?.target;
+      const activeTarget = selection.activeTarget || fallbackTarget;
+      const matchedTarget = enrichedTargets.find((t) => t.target === activeTarget);
+      const activeEnv = selection.activeEnv || matchedTarget?.env || "dev";
+
       return {
         ...summary,
+        activeTarget,
+        activeEnv,
         targets: enrichedTargets,
         runningProcesses: matchedProcs,
       };
