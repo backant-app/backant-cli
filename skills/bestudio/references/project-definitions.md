@@ -1,6 +1,14 @@
-# Model and Flow definitions
+# Model, Route, Action, and Flow definitions
 
-Use this reference only when the task changes a model or Flow. Prefer valid examples already present in the project; `backant validate` is the final structural check.
+Use this reference when creating or changing a model, HTTP route, action, job, or Flow. Prefer valid examples already present in the project; `backant validate` is the final structural check.
+
+## Routes & Actions
+
+- Store each route in `routes/<route-folder>/route.json` with `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `path` (starting with `/`), and either `action` (e.g. `"./action.ts"`) or `flow` (a flow folder ID).
+- Store HTTP action handlers in `.ts` files (typically `routes/<route-folder>/action.ts`) using a **named or anonymous default function export**: `export default async function (ctx) { ... }` (or `(req, res)` for legacy Express-style handlers).
+- Inline arrow default exports (`export default async (ctx) => ...`) and named-only exports (`export const handler = ...`) are rejected by `backant validate`.
+- TypeScript type annotations (`: any`, `interface`, `type`, `as const`), top-level `const` declarations, and helper functions above `export default async function` are supported and transpiled for the sandbox.
+- **Sandbox restrictions:** Do not use runtime `import` statements (other than `import type`), `import()`, `require()`, `process.`, `fs.`, `global.`, `eval()`, `Function()`, `child_process`, `__dirname`, or `__filename`. Use `ctx.db`, `ctx.services`, `ctx.assets`, `ctx.jobs`, and `fetch()` provided by the runtime.
 
 ## Models
 
@@ -10,6 +18,27 @@ Use this reference only when the task changes a model or Flow. Prefer valid exam
 - `fields` must be a non-empty array. Each field needs `name`, `type`, and a `rules` array (which can be empty).
 - Supported field types are `string`, `number`, `boolean`, `date`, `object`, `array`, and `objectId`.
 - Indexes are optional; each index needs a non-empty `fields` array.
+
+### Models Runtime API (`this.models.<Model>` / `ctx.models.<Model>`)
+
+In Route actions (`this.models.<Model>` or `ctx.models.<Model>`), Flow actions (`ctx.models.<Model>`), and Jobs (`ctx.models.<Model>`), each defined model exposes:
+
+- `validate(data)` → `{ valid: boolean, errors?: Array<{ field, message, value? }> }`
+- `find(query?, options?)` → `Promise<any[]>` (`options`: `{ sort?, limit?, skip?, projection? }`)
+- `findOne(query, options?)` → `Promise<any | null>`
+- `findOneById(id)` → `Promise<any | null>`
+- `count(query?)` → `Promise<number>`
+- `create(data)` → `Promise<{ success: boolean, data?: any, error?: string, validation?: ... }>`
+- `createMany(items)` → `Promise<{ success: boolean, data?: any[], errors?: Array<{ index, error }> }>`
+- `updateOne(query, update)` → `Promise<{ success: boolean, data?: any, error?: string, validation?: ..., count?: number }>`
+- `updateMany(query, update)` → `Promise<{ success: boolean, error?: string, validation?: ..., count?: number }>`
+- `delete(query)` / `deleteOne(query)` → `Promise<{ success: boolean, error?: string }>`
+- `deleteMany(query)` → `Promise<{ success: boolean, error?: string, count?: number }>`
+
+Important runtime rules:
+- `updateOne(query, update)` and `updateMany(query, update)` accept a **plain partial object** (e.g. `{ status: "approved" }`) or MongoDB update operators (`{ $set: { status: "approved" } }`).
+- `createdAt` and `updatedAt` are **server-managed** (`updatedAt` is overwritten with the server's `new Date()` on every update). Always check `result.success` to verify an operation succeeded — never compare `result.data.updatedAt` against a client-computed timestamp.
+- Write/delete methods return a `{ success, data?, error?, count? }` envelope, whereas `find`/`findOne`/`findOneById` return the model data object(s) directly.
 
 ## Flows
 

@@ -286,4 +286,53 @@ describe("validateProject", () => {
     assert.match(msgs, /inline function not allowed/);
     assert.match(msgs, /exactly 1 parameter: \(ctx\)/);
   });
+
+  it("allows top-level const and TypeScript types in action.ts while rejecting runtime imports", () => {
+    const root = makeProject();
+
+    writeText(
+      path.join(root, "routes", "typed-action", "action.ts"),
+      `const ADMIN_EMAIL: string = "admin@example.com";
+type Payload = { email?: string };
+import type { Request } from "express";
+
+export default async function (ctx: any) {
+  const body = (ctx.body || {}) as Payload;
+  return { ok: true, isAdmin: body.email === ADMIN_EMAIL };
+}
+`
+    );
+    writeJson(path.join(root, "routes", "typed-action", "route.json"), {
+      method: "POST",
+      path: "/typed-action",
+      action: "./action.ts",
+    });
+
+    const passResult = validateProject(root, { skipTypeScript: true });
+    assert.equal(passResult.valid, true, JSON.stringify(passResult.errors));
+
+    writeText(
+      path.join(root, "routes", "bad-import", "action.ts"),
+      `import fs from "fs";
+export default async function (ctx: any) {
+  return { ok: !!fs };
+}
+`
+    );
+    writeJson(path.join(root, "routes", "bad-import", "route.json"), {
+      method: "GET",
+      path: "/bad-import",
+      action: "./action.ts",
+    });
+
+    const failResult = validateProject(root, { skipTypeScript: true });
+    assert.equal(failResult.valid, false);
+    assert.ok(
+      failResult.errors.some(
+        (e) =>
+          e.path === "./action.ts" &&
+          /forbidden sandbox pattern: import/.test(e.message)
+      )
+    );
+  });
 });

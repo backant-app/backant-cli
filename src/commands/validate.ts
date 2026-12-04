@@ -287,6 +287,16 @@ function validateActionFile(
     return false;
   }
 
+  const forbidden = findSandboxForbiddenPattern(content);
+  if (forbidden) {
+    addError(
+      ctx,
+      actionPath,
+      `action file contains forbidden sandbox pattern: ${forbidden}`
+    );
+    return false;
+  }
+
   return true;
 }
 
@@ -1761,6 +1771,20 @@ const FLOW_ACTION_FORBIDDEN_PATTERNS = [
   "fs.",
 ];
 
+const STATIC_RUNTIME_IMPORT_REGEX = /^\s*import\s+(?!type\b)(?:[\w*{]|["'])/m;
+
+function findSandboxForbiddenPattern(code: string): string | null {
+  for (const pattern of FLOW_ACTION_FORBIDDEN_PATTERNS) {
+    if (code.includes(pattern)) {
+      return pattern;
+    }
+  }
+  if (STATIC_RUNTIME_IMPORT_REGEX.test(code)) {
+    return "import (runtime module imports are not supported in sandbox)";
+  }
+  return null;
+}
+
 const FLOW_ACTION_HTTP_PATTERNS = [
   /\(\s*req\s*,\s*res\s*\)/,
   /\(\s*req\s*:\s*\w+\s*,\s*res\s*:\s*\w+\s*\)/,
@@ -1792,15 +1816,14 @@ function validateFlowActionCode(
 
   const trimmed = code.trim();
 
-  for (const pattern of FLOW_ACTION_FORBIDDEN_PATTERNS) {
-    if (trimmed.includes(pattern)) {
-      addError(
-        ctx,
-        nodeLabel,
-        `action code contains forbidden pattern: ${pattern}`
-      );
-      return false;
-    }
+  const forbidden = findSandboxForbiddenPattern(trimmed);
+  if (forbidden) {
+    addError(
+      ctx,
+      nodeLabel,
+      `action code contains forbidden pattern: ${forbidden}`
+    );
+    return false;
   }
 
   for (const httpPattern of FLOW_ACTION_HTTP_PATTERNS) {
