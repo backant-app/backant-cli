@@ -79,8 +79,8 @@ describe("snapshot & hash-utils", () => {
     assert.equal(snap1.pushedAt, "2026-01-02T00:00:00.000Z");
   });
 
-  it("throws Error when bestudio.config.json is missing instead of exiting", () => {
+  it("throws Error when backant.config.json is missing instead of exiting", () => {
     const root = makeTemp();
-    assert.throws(() => generateSnapshot(root), /bestudio\.config\.json not found/);
+    assert.throws(() => generateSnapshot(root), /backant\.config\.json not found/);
   });
 });

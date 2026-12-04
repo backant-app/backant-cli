@@ -16,6 +16,10 @@ import {
   canonicalizeModels,
   canonicalizeActions,
 } from "../utils/format-utils.js";
+import {
+  resolveProjectConfigFilename,
+  resolveProjectConfigPath,
+} from "../utils/project-config.js";
 
 export interface Config {
   name: string;
@@ -84,10 +88,11 @@ export interface StudioSnapshot {
 }
 
 function loadConfig(projectRoot: string): Config {
-  const configPath = path.join(projectRoot, "bestudio.config.json");
+  const configFilename = resolveProjectConfigFilename(projectRoot);
+  const configPath = resolveProjectConfigPath(projectRoot);
 
   if (!fs.existsSync(configPath)) {
-    throw new Error("bestudio.config.json not found");
+    throw new Error(`${configFilename} not found`);
   }
 
   let config: Config;
@@ -95,7 +100,7 @@ function loadConfig(projectRoot: string): Config {
     const content = fs.readFileSync(configPath, "utf-8");
     config = JSON.parse(content) as Config;
   } catch (error: any) {
-    throw new Error(`Failed to parse bestudio.config.json: ${error.message}`);
+    throw new Error(`Failed to parse ${configFilename}: ${error.message}`);
   }
 
   if (!config.name) {

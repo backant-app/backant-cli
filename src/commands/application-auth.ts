@@ -2,6 +2,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import { addTargetOptions } from "../utils/connection.js";
+import { resolveProjectConfigFilename, resolveProjectConfigPath } from "../utils/project-config.js";
 import { request, withServer } from "./data-exploration.js";
 
 function withServerTargetOptions(command: Command): Command {
@@ -20,12 +21,13 @@ function withServerTargetOptions(command: Command): Command {
 }
 
 type ProjectConfig = { name: string; applicationAuth?: Record<string, any>; [key: string]: unknown };
-function configPath() { return path.join(process.cwd(), "bestudio.config.json"); }
+function configPath() { return resolveProjectConfigPath(process.cwd()); }
 function readConfig(): ProjectConfig {
   const file = configPath();
-  if (!fs.existsSync(file)) throw new Error("bestudio.config.json not found; run this command from a BE Studio project.");
+  const label = resolveProjectConfigFilename(process.cwd());
+  if (!fs.existsSync(file)) throw new Error(`${label} not found; run this command from a Backant project.`);
   try { return JSON.parse(fs.readFileSync(file, "utf8")) as ProjectConfig; }
-  catch { throw new Error("bestudio.config.json contains invalid JSON."); }
+  catch { throw new Error(`${label} contains invalid JSON.`); }
 }
 function writeConfig(config: ProjectConfig) { fs.writeFileSync(configPath(), `${JSON.stringify(config, null, 2)}\n`, "utf8"); }
 function csv(value?: string): string[] { return value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []; }

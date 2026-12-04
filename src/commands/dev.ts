@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { addTargetOptions, type ConnectionOptions } from "../utils/connection.js";
+import { PROJECT_CONFIG_FILENAMES, resolveProjectConfigPath } from "../utils/project-config.js";
 import { validateProject } from "./validate.js";
 
 interface DevOptions extends ConnectionOptions {
@@ -20,7 +21,7 @@ const WATCH_ROOTS = [
   "jobs",
   "services",
   "assets",
-  "bestudio.config.json",
+  ...PROJECT_CONFIG_FILENAMES,
   "application-auth.json",
 ];
 
@@ -90,10 +91,10 @@ Examples:
   )
   .action((options: DevOptions) => {
     const projectRoot = process.cwd();
-    const configPath = path.join(projectRoot, "bestudio.config.json");
+    const configPath = resolveProjectConfigPath(projectRoot);
     if (!fs.existsSync(configPath)) {
       console.error(
-        "✖ bestudio.config.json not found in current directory. Run `backant init <name>` or `cd` into a Backant project."
+        "✖ backant.config.json (or bestudio.config.json) not found in current directory. Run `backant init <name>` or `cd` into a Backant project."
       );
       process.exitCode = 1;
       return;

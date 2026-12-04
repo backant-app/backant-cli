@@ -26,14 +26,14 @@ async function runStatus(options: StatusOptions): Promise<void> {
   const projectRoot = findBackantProjectRoot(options.path || process.cwd());
   if (!projectRoot) {
     console.error("✖ No Backant project found in current directory.");
-    console.error("  Run this command inside a project containing bestudio.config.json.");
+    console.error("  Run this command inside a project containing backant.config.json (or bestudio.config.json).");
     process.exit(1);
   }
 
   registerLocalProject(projectRoot);
   const summary = readLocalProjectSummary(projectRoot);
   if (!summary) {
-    console.error("✖ Could not read bestudio.config.json.");
+    console.error("✖ Could not read project config (backant.config.json / bestudio.config.json).");
     process.exit(1);
   }
 

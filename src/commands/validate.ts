@@ -6,6 +6,9 @@ import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels } from "../utils/model-scanner.js";
+import {
+  resolveProjectConfigPath,
+} from "../utils/project-config.js";
 import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { isCanonical } from "../utils/format-utils.js";
 import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
@@ -92,8 +95,9 @@ function validateConfig(
   configPath: string,
   ctx: ValidationContext
 ): Config | null {
+  const configLabel = path.basename(configPath) || "backant.config.json";
   if (!fs.existsSync(configPath)) {
-    addError(ctx, "bestudio.config.json", "config file not found");
+    addError(ctx, configLabel, "config file not found");
     return null;
   }
 
@@ -104,7 +108,7 @@ function validateConfig(
     if (!config.name || !config.version || !config.schemaVersion) {
       addError(
         ctx,
-        "bestudio.config.json",
+        configLabel,
         "missing required fields: name, version, or schemaVersion"
       );
       return null;
@@ -113,15 +117,15 @@ function validateConfig(
     const applicationAuth = config.applicationAuth;
     if (applicationAuth !== undefined) {
       if (!applicationAuth || typeof applicationAuth !== "object" || Array.isArray(applicationAuth)) {
-        addError(ctx, "bestudio.config.json", "applicationAuth must be an object");
+        addError(ctx, configLabel, "applicationAuth must be an object");
       } else {
-        if (!["basic-auth", "role-based", "saas", "advanced-access-control"].includes(applicationAuth.template)) addError(ctx, "bestudio.config.json", "applicationAuth.template must be basic-auth, role-based, saas, or advanced-access-control");
-        if (applicationAuth.enabled !== undefined && typeof applicationAuth.enabled !== "boolean") addError(ctx, "bestudio.config.json", "applicationAuth.enabled must be boolean");
-        if (applicationAuth.profileFields !== undefined && (!Array.isArray(applicationAuth.profileFields) || applicationAuth.profileFields.some((field: unknown) => typeof field !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field) || /(password|secret|token|credential|hash|authorization|cookie)/i.test(field)))) addError(ctx, "bestudio.config.json", "applicationAuth.profileFields contains an invalid or reserved field");
-        if (applicationAuth.roles !== undefined && (!Array.isArray(applicationAuth.roles) || applicationAuth.roles.some((role: any) => !role || typeof role.name !== "string" || !Array.isArray(role.permissions) || role.permissions.some((permission: unknown) => typeof permission !== "string" || (permission !== "*" && !/^[A-Za-z0-9][A-Za-z0-9:._*-]{0,127}$/.test(permission)))))) addError(ctx, "bestudio.config.json", "applicationAuth.roles must contain role names and permission arrays");
-        if (applicationAuth.defaultRole !== undefined && !applicationAuth.roles?.some((role: any) => role.name === applicationAuth.defaultRole)) addError(ctx, "bestudio.config.json", "applicationAuth.defaultRole must refer to a configured role");
-        if (applicationAuth.email !== undefined && (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.publicBaseUrl !== "string" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean")) addError(ctx, "bestudio.config.json", "applicationAuth.email requires publicBaseUrl, verificationEnabled, and passwordResetEnabled");
-        if ((applicationAuth.template === "saas" || applicationAuth.template === "advanced-access-control") && (applicationAuth.organizationsEnabled !== true || applicationAuth.dataAccessMode !== "deny-unconfigured")) addError(ctx, "bestudio.config.json", "SaaS and Advanced Access Control require organizationsEnabled and deny-unconfigured data access");
+        if (!["basic-auth", "role-based", "saas", "advanced-access-control"].includes(applicationAuth.template)) addError(ctx, configLabel, "applicationAuth.template must be basic-auth, role-based, saas, or advanced-access-control");
+        if (applicationAuth.enabled !== undefined && typeof applicationAuth.enabled !== "boolean") addError(ctx, configLabel, "applicationAuth.enabled must be boolean");
+        if (applicationAuth.profileFields !== undefined && (!Array.isArray(applicationAuth.profileFields) || applicationAuth.profileFields.some((field: unknown) => typeof field !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field) || /(password|secret|token|credential|hash|authorization|cookie)/i.test(field)))) addError(ctx, configLabel, "applicationAuth.profileFields contains an invalid or reserved field");
+        if (applicationAuth.roles !== undefined && (!Array.isArray(applicationAuth.roles) || applicationAuth.roles.some((role: any) => !role || typeof role.name !== "string" || !Array.isArray(role.permissions) || role.permissions.some((permission: unknown) => typeof permission !== "string" || (permission !== "*" && !/^[A-Za-z0-9][A-Za-z0-9:._*-]{0,127}$/.test(permission)))))) addError(ctx, configLabel, "applicationAuth.roles must contain role names and permission arrays");
+        if (applicationAuth.defaultRole !== undefined && !applicationAuth.roles?.some((role: any) => role.name === applicationAuth.defaultRole)) addError(ctx, configLabel, "applicationAuth.defaultRole must refer to a configured role");
+        if (applicationAuth.email !== undefined && (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.publicBaseUrl !== "string" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean")) addError(ctx, configLabel, "applicationAuth.email requires publicBaseUrl, verificationEnabled, and passwordResetEnabled");
+        if ((applicationAuth.template === "saas" || applicationAuth.template === "advanced-access-control") && (applicationAuth.organizationsEnabled !== true || applicationAuth.dataAccessMode !== "deny-unconfigured")) addError(ctx, configLabel, "SaaS and Advanced Access Control require organizationsEnabled and deny-unconfigured data access");
         const needsProjectEmail =
           applicationAuth.email?.verificationEnabled === true ||
           applicationAuth.email?.passwordResetEnabled === true ||
@@ -131,21 +135,21 @@ function validateConfig(
           if (!fs.existsSync(emailServicePath)) {
             addError(
               ctx,
-              "bestudio.config.json",
+              configLabel,
               "Email verification, password reset, or organizations are enabled but services/email.json is missing. Run `backant auth email configure` (BYOP — platform SES is not used for customer projects).",
             );
           }
         }
-        if (applicationAuth.customPolicies !== undefined && (!applicationAuth.customPolicies || typeof applicationAuth.customPolicies !== "object" || Array.isArray(applicationAuth.customPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.customPolicies must be an object");
-        if (applicationAuth.dataPolicies !== undefined && (!applicationAuth.dataPolicies || typeof applicationAuth.dataPolicies !== "object" || Array.isArray(applicationAuth.dataPolicies))) addError(ctx, "bestudio.config.json", "applicationAuth.dataPolicies must be an object");
+        if (applicationAuth.customPolicies !== undefined && (!applicationAuth.customPolicies || typeof applicationAuth.customPolicies !== "object" || Array.isArray(applicationAuth.customPolicies))) addError(ctx, configLabel, "applicationAuth.customPolicies must be an object");
+        if (applicationAuth.dataPolicies !== undefined && (!applicationAuth.dataPolicies || typeof applicationAuth.dataPolicies !== "object" || Array.isArray(applicationAuth.dataPolicies))) addError(ctx, configLabel, "applicationAuth.dataPolicies must be an object");
         if (applicationAuth.dataPolicies && typeof applicationAuth.dataPolicies === "object") {
           for (const [modelName, policy] of Object.entries(applicationAuth.dataPolicies as Record<string, any>)) {
-            if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(modelName) || !policy || typeof policy !== "object") { addError(ctx, "bestudio.config.json", `Invalid model access policy: ${modelName}`); continue; }
+            if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(modelName) || !policy || typeof policy !== "object") { addError(ctx, configLabel, `Invalid model access policy: ${modelName}`); continue; }
             for (const operation of ["read", "create", "update", "delete"]) {
               const rule = policy[operation];
-              if (!rule || typeof rule !== "object" || !["deny", "public", "authenticated", "user", "organization"].includes(rule.scope)) addError(ctx, "bestudio.config.json", `Invalid ${modelName}.${operation} data policy`);
-              if (rule?.scope === "user" && typeof rule.ownerField !== "string") addError(ctx, "bestudio.config.json", `${modelName}.${operation} user scope requires ownerField`);
-              if (rule?.scope === "organization" && (applicationAuth.organizationsEnabled !== true || typeof rule.organizationField !== "string")) addError(ctx, "bestudio.config.json", `${modelName}.${operation} organization scope requires organizationsEnabled and organizationField`);
+              if (!rule || typeof rule !== "object" || !["deny", "public", "authenticated", "user", "organization"].includes(rule.scope)) addError(ctx, configLabel, `Invalid ${modelName}.${operation} data policy`);
+              if (rule?.scope === "user" && typeof rule.ownerField !== "string") addError(ctx, configLabel, `${modelName}.${operation} user scope requires ownerField`);
+              if (rule?.scope === "organization" && (applicationAuth.organizationsEnabled !== true || typeof rule.organizationField !== "string")) addError(ctx, configLabel, `${modelName}.${operation} organization scope requires organizationsEnabled and organizationField`);
             }
           }
         }
@@ -156,7 +160,7 @@ function validateConfig(
   } catch (error: any) {
     addError(
       ctx,
-      "bestudio.config.json",
+      configLabel,
       `JSON parse error: ${error.message}`
     );
     return null;
@@ -2239,7 +2243,7 @@ export function validateProject(
   options?: ValidateOptions
 ): ValidationResult {
   const ctx = createValidationContext();
-  const configPath = path.join(projectRoot, "bestudio.config.json");
+  const configPath = resolveProjectConfigPath(projectRoot);
 
   // 1. Validate config
   const config = validateConfig(configPath, ctx);

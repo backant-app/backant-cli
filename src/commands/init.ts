@@ -195,7 +195,7 @@ export function initializeProject(
   fs.mkdirSync(target, { recursive: true });
 
   writeFileIfMissing(
-    path.join(target, "bestudio.config.json"),
+    resolveProjectConfigPath(target),
     JSON.stringify(
       {
         name,

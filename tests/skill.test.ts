@@ -17,7 +17,7 @@ const testFile = fileURLToPath(import.meta.url);
 const testDirectory = path.dirname(testFile);
 const projectRoot = path.resolve(testDirectory, "../..");
 const cliPath = path.join(projectRoot, "bin", "backant.js");
-const skillDirectory = path.join(projectRoot, "skills", "bestudio");
+const skillDirectory = path.join(projectRoot, "skills", "backant");
 const temporaryDirectories: string[] = [];
 
 function makeTemp(): string {
@@ -61,15 +61,15 @@ describe("backant skill commands", () => {
   it("installs, updates only unmodified managed files, and preserves custom edits unless forced", () => {
     const project = makeTemp();
     const managedPaths = [
-      ".agents/skills/bestudio/SKILL.md",
-      ".claude/skills/bestudio/SKILL.md",
+      ".agents/skills/backant/SKILL.md",
+      ".claude/skills/backant/SKILL.md",
     ];
 
     const first = installProjectSkills(project);
     assert.deepEqual(first.created, managedPaths);
     for (const relativePath of managedPaths) {
       const contents = fs.readFileSync(path.join(project, relativePath), "utf8");
-      assert.match(contents, /^---\nname: bestudio/);
+      assert.match(contents, /^---\nname: backant/);
       assert.match(contents, new RegExp(`managed-by: backant \\| version: ${getCliVersion()} \\| sha256: [a-f0-9]{64}`));
     }
 
@@ -83,7 +83,7 @@ describe("backant skill commands", () => {
     assert.equal(fs.readFileSync(firstSkillPath, "utf8").includes("User-specific addition."), true);
 
     const secondSkillPath = path.join(project, managedPaths[1]);
-    fs.writeFileSync(secondSkillPath, fs.readFileSync(secondSkillPath, "utf8").replace("name: bestudio", "name: custom-skill"));
+    fs.writeFileSync(secondSkillPath, fs.readFileSync(secondSkillPath, "utf8").replace("name: backant", "name: custom-skill"));
     const frontmatterSync = installProjectSkills(project);
     assert.deepEqual(frontmatterSync.skipped, [
       `${managedPaths[0]}: user-modified or unrecognized content`,
@@ -98,7 +98,7 @@ describe("backant skill commands", () => {
   it("reports a non-blocking version hint for managed skills from an older CLI", () => {
     const project = makeTemp();
     installProjectSkills(project);
-    const skillPath = path.join(project, ".agents/skills/bestudio/SKILL.md");
+    const skillPath = path.join(project, ".agents/skills/backant/SKILL.md");
     const contents = fs.readFileSync(skillPath, "utf8");
     const older = contents.replace(
       `version: ${getCliVersion()}`,
@@ -137,7 +137,7 @@ describe("backant skill commands", () => {
     assert.equal(after.allCurrent, true);
 
     // Preserve user modification unless force is enabled
-    const claudePath = path.join(fakeHome, ".claude", "skills", "bestudio", "SKILL.md");
+    const claudePath = path.join(fakeHome, ".claude", "skills", "backant", "SKILL.md");
     fs.appendFileSync(claudePath, "\nCustom user note\n");
     const safeResync = installGlobalSkills(fakeHome);
     assert.equal(safeResync.skipped.length, 1);
@@ -177,5 +177,29 @@ describe("backant skill commands", () => {
       authDoc,
       fs.readFileSync(path.join(skillDirectory, "references", "auth-and-email.md"), "utf8")
     );
+  });
+
+  it("cleans up unmodified legacy managed bestudio skill when syncing to backant", () => {
+    const fakeHome = makeTemp();
+    installGlobalSkills(fakeHome);
+
+    // Simulate a legacy unmodified managed bestudio skill alongside custom-modified cursor skill
+    const claudeBackant = fs.readFileSync(
+      path.join(fakeHome, ".claude", "skills", "backant", "SKILL.md"),
+      "utf8"
+    );
+    const legacyClaudeDir = path.join(fakeHome, ".claude", "skills", "bestudio");
+    fs.mkdirSync(legacyClaudeDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyClaudeDir, "SKILL.md"), claudeBackant);
+
+    const legacyCursorDir = path.join(fakeHome, ".cursor", "skills", "bestudio");
+    fs.mkdirSync(legacyCursorDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyCursorDir, "SKILL.md"), claudeBackant + "\n# custom note\n");
+
+    installGlobalSkills(fakeHome);
+
+    // Unmodified managed legacy skill should be removed; user-modified legacy skill should be preserved
+    assert.equal(fs.existsSync(legacyClaudeDir), false);
+    assert.equal(fs.existsSync(path.join(legacyCursorDir, "SKILL.md")), true);
   });
 });

@@ -263,13 +263,16 @@ export function writeFlowsFromSnapshot(
 /**
  * Merge application auth config from pull snapshot into bestudio.config.json
  */
+import { resolveProjectConfigFilename } from "./project-config.js";
+
 export function writeApplicationAuthFromPull(
   snapshotItems: unknown[],
   projectRoot: string
 ): void {
-  const configPath = resolveSafeWorkspacePath(projectRoot, "bestudio.config.json");
+  const configFilename = resolveProjectConfigFilename(projectRoot);
+  const configPath = resolveSafeWorkspacePath(projectRoot, configFilename);
   if (!configPath) {
-    throw new Error("Unsafe bestudio.config.json path");
+    throw new Error(`Unsafe ${configFilename} path`);
   }
   const config = fs.existsSync(configPath)
     ? (JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>)

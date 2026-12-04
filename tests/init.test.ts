@@ -49,18 +49,18 @@ describe("backant init agent instructions", () => {
     const agents = fs.readFileSync(path.join(target, "AGENTS.md"), "utf8");
     assert.ok(agents.includes(BACKANT_AGENTS_START));
     assert.ok(agents.includes(BACKANT_AGENTS_END));
-    assert.ok(fs.existsSync(path.join(target, "bestudio.config.json")));
+    assert.ok(fs.existsSync(path.join(target, "backant.config.json")));
     assert.ok(fs.existsSync(path.join(target, "routes", "hello", "route.json")));
     assert.ok(fs.existsSync(path.join(target, "routes", "hello", "action.ts")));
-    for (const root of [".agents/skills/bestudio", ".claude/skills/bestudio"]) {
+    for (const root of [".agents/skills/backant", ".claude/skills/backant"]) {
       const entrypoint = fs.readFileSync(path.join(target, root, "SKILL.md"), "utf8");
       assert.ok(entrypoint.includes("backant skill show"));
       assert.ok(entrypoint.includes("backant skill show --ref project-definitions"));
       assert.ok(!fs.existsSync(path.join(target, root, "references")));
     }
     assert.equal(
-      fs.readFileSync(path.join(target, ".agents/skills/bestudio/SKILL.md"), "utf8"),
-      fs.readFileSync(path.join(target, ".claude/skills/bestudio/SKILL.md"), "utf8")
+      fs.readFileSync(path.join(target, ".agents/skills/backant/SKILL.md"), "utf8"),
+      fs.readFileSync(path.join(target, ".claude/skills/backant/SKILL.md"), "utf8")
     );
   });
 
@@ -104,11 +104,11 @@ describe("backant init agent instructions", () => {
     const target = path.join(parent, "repeat-project");
     const trackedFiles = [
       "AGENTS.md",
-      "bestudio.config.json",
+      "backant.config.json",
       "routes/hello/route.json",
       "routes/hello/action.ts",
-      ".agents/skills/bestudio/SKILL.md",
-      ".claude/skills/bestudio/SKILL.md",
+      ".agents/skills/backant/SKILL.md",
+      ".claude/skills/backant/SKILL.md",
     ];
     const before = new Map(trackedFiles.map((relativePath) => [
       relativePath,
@@ -128,16 +128,16 @@ describe("backant init agent instructions", () => {
   it("preserves an existing agent skill instead of replacing user edits", () => {
     const parent = makeTemp();
     const target = path.join(parent, "custom-skill-project");
-    const customSkill = "---\nname: bestudio\ndescription: Custom project-specific guidance\n---\n\nKeep this text.\n";
-    writeText(path.join(target, ".agents/skills/bestudio/SKILL.md"), customSkill);
+    const customSkill = "---\nname: backant\ndescription: Custom project-specific guidance\n---\n\nKeep this text.\n";
+    writeText(path.join(target, ".agents/skills/backant/SKILL.md"), customSkill);
 
     runInit(parent, "custom-skill-project");
 
     assert.equal(
-      fs.readFileSync(path.join(target, ".agents/skills/bestudio/SKILL.md"), "utf8"),
+      fs.readFileSync(path.join(target, ".agents/skills/backant/SKILL.md"), "utf8"),
       customSkill
     );
-    assert.ok(fs.existsSync(path.join(target, ".claude/skills/bestudio/SKILL.md")));
+    assert.ok(fs.existsSync(path.join(target, ".claude/skills/backant/SKILL.md")));
   });
 
   it("scaffolds a valid SaaS starter project with --template saas", () => {

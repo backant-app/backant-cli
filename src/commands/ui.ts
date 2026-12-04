@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { hasProjectConfig } from "../utils/project-config.js";
 import {
   DEFAULT_API_URL,
   LOCAL_API_URL,
@@ -520,7 +521,7 @@ export function createControlCenterServer(options: {
     if (req.method === "POST" && url.pathname === "/api/projects/validate") {
       const body = await readJsonBody(req);
       const rawPath = typeof body.path === "string" ? body.path.trim() : "";
-      if (!rawPath || !fs.existsSync(path.join(rawPath, "bestudio.config.json"))) {
+      if (!rawPath || !hasProjectConfig(rawPath)) {
         sendJson(res, 400, {
           ok: false,
           output: "Invalid Backant project path",

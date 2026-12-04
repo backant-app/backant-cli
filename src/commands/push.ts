@@ -255,8 +255,10 @@ export interface PushCommandDeps {
   validateProject?: typeof validateProject;
 }
 
+import { resolveProjectConfigPath } from "../utils/project-config.js";
+
 function loadConfig(projectRoot: string): Config | null {
-  const configPath = path.join(projectRoot, "bestudio.config.json");
+  const configPath = resolveProjectConfigPath(projectRoot);
 
   if (!fs.existsSync(configPath)) {
     return null;

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { hasProjectConfig, resolveProjectConfigPath } from "./project-config.js";
 import {
   type ConnectionTarget,
   getServerDashboardUrl,
@@ -99,13 +100,13 @@ export function findBackantProjectRoot(
 ): string | null {
   const resolved = path.resolve(startDir);
 
-  if (fs.existsSync(path.join(resolved, "bestudio.config.json"))) {
+  if (hasProjectConfig(resolved)) {
     return resolved;
   }
 
-  // Common monorepo layout: <repo>/backend/bestudio.config.json
+  // Common monorepo layout: <repo>/backend/(backant|bestudio).config.json
   const backendSubdir = path.join(resolved, "backend");
-  if (fs.existsSync(path.join(backendSubdir, "bestudio.config.json"))) {
+  if (hasProjectConfig(backendSubdir)) {
     return backendSubdir;
   }
 
@@ -114,7 +115,7 @@ export function findBackantProjectRoot(
   for (let i = 0; i < 4; i += 1) {
     const parent = path.dirname(current);
     if (parent === current) break;
-    if (fs.existsSync(path.join(parent, "bestudio.config.json"))) {
+    if (hasProjectConfig(parent)) {
       return parent;
     }
     current = parent;
@@ -234,7 +235,7 @@ export function readLocalProjectSummary(
   projectRoot: string
 ): LocalProjectSummary | null {
   const resolved = path.resolve(projectRoot);
-  const configPath = path.join(resolved, "bestudio.config.json");
+  const configPath = resolveProjectConfigPath(resolved);
   if (!fs.existsSync(configPath)) {
     return null;
   }
@@ -337,7 +338,7 @@ export function registerLocalProject(
   }
 ): RegisteredProjectEntry | null {
   const resolved = path.resolve(projectRoot);
-  if (!fs.existsSync(path.join(resolved, "bestudio.config.json"))) {
+  if (!hasProjectConfig(resolved)) {
     return null;
   }
 
@@ -430,7 +431,7 @@ export function discoverBackantProjectsInDir(
 
   while (queue.length > 0) {
     const { dir, depth } = queue.shift()!;
-    if (fs.existsSync(path.join(dir, "bestudio.config.json"))) {
+    if (hasProjectConfig(dir)) {
       const reg = registerLocalProject(dir);
       if (reg) found.push(reg);
       continue;
