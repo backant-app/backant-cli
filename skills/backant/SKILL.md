@@ -1,6 +1,6 @@
 ---
-name: bestudio
-description: Use when creating, inspecting, validating, or deploying a BE Studio (Backant) project with the backant CLI.
+name: backant
+description: Use when creating, inspecting, validating, or deploying a Backant project with the backant CLI.
 ---
 
 # Work with Backant projects
@@ -9,7 +9,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Discover before changing
 
-- Read the project’s `AGENTS.md` and `bestudio.config.json`, then inspect the files related to the requested change.
+- Read the project’s `AGENTS.md` and `backant.config.json` (or `bestudio.config.json` in older projects), then inspect the files related to the requested change.
 - Start with `backant --help`; use `backant <command> --help` before relying on unfamiliar arguments or options.
 - The installed CLI is authoritative for available commands. Do not assume a command exists because another platform has it.
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.

@@ -11,7 +11,7 @@ import {
 
 const skillDirectory = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../../skills/bestudio"
+  "../../skills/backant"
 );
 
 const skillDocuments: Record<string, string> = {

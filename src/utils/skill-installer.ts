@@ -5,9 +5,11 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { getCliVersion } from "./package-info.js";
 
+const SKILL_NAME = "backant";
+const LEGACY_SKILL_NAME = "bestudio";
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = findCliPackageRoot(moduleDirectory);
-const skillDirectory = path.join(packageRoot, "skills", "bestudio");
+const skillDirectory = path.join(packageRoot, "skills", SKILL_NAME);
 const entrypointPath = path.join(skillDirectory, "project-entrypoint.md");
 const globalEntrypointPath = path.join(skillDirectory, "global-entrypoint.md");
 const markerPattern = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)<!-- managed-by: backant \| version: ([^ |]+) \| sha256: ([a-f0-9]{64}) -->\r?\n/;
@@ -124,7 +126,7 @@ function readStat(filePath: string): fs.Stats | null {
 
 function ensureSafeSkillDirectory(baseDirectory: string, skillRoot: string[]): string | null {
   let currentDirectory = baseDirectory;
-  for (const segment of [...skillRoot, "bestudio"]) {
+  for (const segment of [...skillRoot, SKILL_NAME]) {
     currentDirectory = path.join(currentDirectory, segment);
     const stat = readStat(currentDirectory);
     if (stat?.isSymbolicLink()) return `Refusing to follow symbolic link: ${currentDirectory}`;
@@ -132,6 +134,33 @@ function ensureSafeSkillDirectory(baseDirectory: string, skillRoot: string[]): s
     if (!stat) fs.mkdirSync(currentDirectory);
   }
   return null;
+}
+
+/**
+ * Removes an unmodified CLI-managed legacy `bestudio` skill directory after
+ * migrating to `backant`, preventing duplicate/conflicting skills for AI agents.
+ */
+function cleanupLegacyManagedSkill(
+  baseDirectory: string,
+  skillRoot: string[],
+  force: boolean = false
+): void {
+  const legacyDir = path.join(baseDirectory, ...skillRoot, LEGACY_SKILL_NAME);
+  const legacyFile = path.join(legacyDir, "SKILL.md");
+  const stat = readStat(legacyFile);
+  if (!stat || !stat.isFile() || stat.isSymbolicLink()) return;
+
+  try {
+    const contents = fs.readFileSync(legacyFile, "utf8");
+    if (!force && !isUnmodifiedManagedEntrypoint(contents)) return;
+    fs.unlinkSync(legacyFile);
+    const remaining = fs.readdirSync(legacyDir);
+    if (remaining.length === 0) {
+      fs.rmdirSync(legacyDir);
+    }
+  } catch {
+    // Best-effort cleanup; never fail skill sync over legacy removal.
+  }
 }
 
 function syncSkillTargets(
@@ -143,7 +172,7 @@ function syncSkillTargets(
   const result: SkillSyncResult = { created: [], updated: [], unchanged: [], skipped: [] };
 
   for (const skillRoot of targets) {
-    const relativePath = path.join(...skillRoot, "bestudio", "SKILL.md");
+    const relativePath = path.join(...skillRoot, SKILL_NAME, "SKILL.md");
     const directoryError = ensureSafeSkillDirectory(baseDirectory, skillRoot);
     if (directoryError) {
       result.skipped.push(`${relativePath}: ${directoryError}`);
@@ -160,12 +189,14 @@ function syncSkillTargets(
     if (!stat) {
       fs.writeFileSync(destination, nextEntrypoint, { flag: "wx" });
       result.created.push(relativePath);
+      cleanupLegacyManagedSkill(baseDirectory, skillRoot, Boolean(options.force));
       continue;
     }
 
     const currentEntrypoint = fs.readFileSync(destination, "utf8");
     if (currentEntrypoint === nextEntrypoint) {
       result.unchanged.push(relativePath);
+      cleanupLegacyManagedSkill(baseDirectory, skillRoot, Boolean(options.force));
       continue;
     }
 
@@ -177,6 +208,7 @@ function syncSkillTargets(
     if (options.force || isUnmodifiedManagedEntrypoint(currentEntrypoint)) {
       fs.writeFileSync(destination, nextEntrypoint);
       result.updated.push(relativePath);
+      cleanupLegacyManagedSkill(baseDirectory, skillRoot, Boolean(options.force));
       continue;
     }
 
@@ -210,7 +242,7 @@ export function getGlobalSkillStatus(
   const agents: GlobalAiAgentStatus[] = [];
 
   for (const target of GLOBAL_AI_AGENT_TARGETS) {
-    const skillPath = path.join(homeDirectory, ...target.skillRoot, "bestudio", "SKILL.md");
+    const skillPath = path.join(homeDirectory, ...target.skillRoot, SKILL_NAME, "SKILL.md");
     const stat = readStat(skillPath);
 
     if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
@@ -292,18 +324,22 @@ export function getProjectSkillVersionInfo(projectDirectory: string): string[] {
   const installedVersions = new Set<string>();
 
   for (const skillRoot of [[".agents", "skills"], [".claude", "skills"]]) {
-    const relativePath = path.join(...skillRoot, "bestudio", "SKILL.md");
-    const skillPath = path.join(projectDirectory, relativePath);
-    const stat = readStat(skillPath);
-    if (!stat?.isFile() || stat.isSymbolicLink()) continue;
+    for (const skillName of [SKILL_NAME, LEGACY_SKILL_NAME]) {
+      const relativePath = path.join(...skillRoot, skillName, "SKILL.md");
+      const skillPath = path.join(projectDirectory, relativePath);
+      const stat = readStat(skillPath);
+      if (!stat?.isFile() || stat.isSymbolicLink()) continue;
 
-    const contents = fs.readFileSync(skillPath, "utf8");
-    const match = markerPattern.exec(contents);
-    if (!match) continue;
+      const contents = fs.readFileSync(skillPath, "utf8");
+      const match = markerPattern.exec(contents);
+      if (!match) continue;
 
-    const body = contents.slice(match[0].length);
-    if (sha256(`${match[1]}${body}`) !== match[3] || match[2] === currentVersion) continue;
-    installedVersions.add(match[2]);
+      const body = contents.slice(match[0].length);
+      if (sha256(`${match[1]}${body}`) !== match[3] || (skillName === SKILL_NAME && match[2] === currentVersion)) {
+        continue;
+      }
+      installedVersions.add(match[2]);
+    }
   }
 
   return [...installedVersions].map((version) =>

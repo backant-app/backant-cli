@@ -1,6 +1,6 @@
 ---
-name: bestudio
-description: Use when creating, inspecting, validating, or deploying a BE Studio (Backant) project with the backant CLI.
+name: backant
+description: Use when creating, inspecting, validating, or deploying a Backant project with the backant CLI.
 ---
 
 # Backant project entrypoint

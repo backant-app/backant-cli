@@ -37,6 +37,59 @@ targetOptions(secrets.command("set <name>").requiredOption("--from-env <variable
   } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
 });
 
+targetOptions(secrets.command("link <name>")).action(async (name: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+  try {
+    const ctx = await withServer(options);
+    const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/secrets/link`, {
+      method: "POST", body: JSON.stringify({ names: [name] }),
+    });
+    console.log("✔ Linked from Account Vault for " + ctx.env + ": " + result.data.linked.join(", "));
+  } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
+});
+
+targetOptions(
+  secrets
+    .command("ensure <name>")
+    .option("--no-wait", "Print the dashboard link and exit immediately without polling")
+    .option("--timeout <seconds>", "Maximum seconds to wait for browser confirmation", "300")
+).action(async (name: string, options: { wait?: boolean; timeout?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+  try {
+    const ctx = await withServer(options);
+    const check = async () => {
+      const res = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/secrets`);
+      const items: Array<{ name: string; configured: boolean }> = res.data?.secrets || [];
+      return items.some((item) => item.name === name && item.configured);
+    };
+    if (await check()) {
+      console.log(`✔ Secret ${name} is already configured for ${ctx.env}.`);
+      return;
+    }
+
+    const appBase = ctx.apiUrl.includes("staging")
+      ? "https://staging.app.backant.io"
+      : ctx.apiUrl.includes("localhost") || ctx.apiUrl.includes("127.0.0.1")
+        ? "http://localhost:3000"
+        : "https://app.backant.io";
+    const link = `${appBase}/servers/${encodeURIComponent(ctx.serverId)}/settings?tab=email-secrets&env=${encodeURIComponent(ctx.env)}&missing=${encodeURIComponent(name)}`;
+    console.log(`Secret ${name} is not configured for ${ctx.env}.`);
+    console.log(`Open this link to link from your Account Vault or add it:\n  ${link}`);
+
+    if (options.wait === false) return;
+
+    const timeoutMs = Math.max(10, Number(options.timeout) || 300) * 1000;
+    const deadline = Date.now() + timeoutMs;
+    console.log("Waiting for confirmation in the dashboard...");
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2500));
+      if (await check()) {
+        console.log(`✔ Secret ${name} is now configured for ${ctx.env}.`);
+        return;
+      }
+    }
+    throw new Error(`Timed out waiting for ${name} to be configured.`);
+  } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
+});
+
 targetOptions(secrets.command("unset <name>")).action(async (name: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
   try {
     const ctx = await withServer(options);

@@ -14,6 +14,7 @@ import {
 } from "../utils/connection.js";
 import { resolveProjectConnection } from "../utils/accounts-store.js";
 import { handleApiErrorResponse } from "../utils/api-client.js";
+import { resolveProjectConfigPath } from "../utils/project-config.js";
 
 export const BACKANT_AGENTS_START = "<!-- BEGIN BACKANT INSTRUCTIONS -->";
 export const BACKANT_AGENTS_END = "<!-- END BACKANT INSTRUCTIONS -->";
@@ -23,8 +24,8 @@ export type InitTemplate = "default" | "saas";
 const BACKANT_AGENTS_SECTION = `${BACKANT_AGENTS_START}
 ## Backant project guidance
 
-- Inspect bestudio.config.json and the existing project files before making changes.
-- Use the installed Backant skill in .agents/skills/bestudio/ or .claude/skills/bestudio/ when available; rely on CLI help and validate for the installed version's actual behavior.
+- Inspect backant.config.json (or bestudio.config.json in older projects) and the existing project files before making changes.
+- Use the installed Backant skill in .agents/skills/backant/ or .claude/skills/backant/ when available; rely on CLI help and validate for the installed version's actual behavior.
 - Follow the project's existing Backant file structure and supported definitions.
 - Run backant validate after changing project definitions.
 - Use backant dev for watch-mode validate & push during development.

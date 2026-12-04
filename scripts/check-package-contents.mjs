@@ -33,12 +33,12 @@ const requiredFiles = [
   "dist/index.js",
   "dist/commands/skill.js",
   "dist/utils/skill-installer.js",
-  "skills/bestudio/SKILL.md",
-  "skills/bestudio/project-entrypoint.md",
-  "skills/bestudio/global-entrypoint.md",
-  "skills/bestudio/references/project-definitions.md",
-  "skills/bestudio/references/auth-and-email.md",
-  "skills/bestudio/references/storage.md",
+  "skills/backant/SKILL.md",
+  "skills/backant/project-entrypoint.md",
+  "skills/backant/global-entrypoint.md",
+  "skills/backant/references/project-definitions.md",
+  "skills/backant/references/auth-and-email.md",
+  "skills/backant/references/storage.md",
 ];
 const missingFiles = requiredFiles.filter((file) => !packedFiles.has(file));
 

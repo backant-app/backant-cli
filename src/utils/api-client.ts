@@ -88,7 +88,7 @@ export async function handleApiErrorResponse(input: {
   const traceId = extractTraceId(input.response, input.body);
   const status = input.response.status;
   const fallbackMsg = input.nonJson
-    ? `BE Studio returned a non-JSON response (HTTP ${status}).`
+    ? `Backant returned a non-JSON response (HTTP ${status}).`
     : input.defaultMessage || input.response.statusText || `Request failed (HTTP ${status})`;
 
   const extracted = input.nonJson
