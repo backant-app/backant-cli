@@ -1,6 +1,6 @@
 {
   "name": "backant-cli",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "description": "Command-line tooling for developing and deploying BE Studio projects.",
   "repository": {
     "type": "git",
