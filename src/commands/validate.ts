@@ -1628,7 +1628,7 @@ function checkCodeServiceUsage(
     }
   }
 
-  const assetsMatch = code.match(/\bassets\.(create|get|getUrl|getSignedUrl|getUploadUrl|getMetadata|delete|list)\b/);
+  const assetsMatch = code.match(/\bassets\.(create|get|getBuffer|getUrl|getSignedUrl|getUploadUrl|completeUpload|getMetadata|delete|list)\b/);
   if (assetsMatch) {
     // Built-in storage is enabled by default unless explicitly disabled
     const explicitlyDisabled =

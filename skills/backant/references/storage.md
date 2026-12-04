@@ -6,7 +6,11 @@ Backant includes **zero-config built-in object storage** backed by Cloudflare R2
 - **NEVER** ask the user to create a Cloudflare account, R2 bucket, or R2/S3 credentials for normal Backant projects. Built-in storage works automatically out of the box.
 - **NEVER** install `@aws-sdk/client-s3` or embed storage keys in a customer frontend.
 - **NEVER** proxy large file binaries through custom JSON endpoints when direct presigned uploads are available.
-- Always use `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (`auth.storage.*`), `ctx.assets.*` in Backant actions/flows/jobs, or `backant storage` in the CLI.
+- **Auth vs No-Auth Upload Rule (CRITICAL):**
+  - `auth.storage.*` (`/:serverId/:env/storage/*`) **requires an active Application Auth user session (`auth.login()`)** or Platform Owner JWT — unauthenticated browser calls fail with **`401 Authentication required for storage operation`**.
+  - If the app **uses Application Auth** (users log in): use `auth.storage.upload(file)` from `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (supports up to 1 GB multipart).
+  - If the app has **NO login / Application Auth is disabled** (single-user or public tool): **DO NOT** call `auth.storage.*` directly from the browser. Instead, create a backend Action that calls `ctx.assets.getUploadUrl(...)`, have the browser `PUT` the file directly to `ticket.uploadUrl` (up to 100 MB, no Backant token needed), and then call another Action (or `ctx.assets.completeUpload(ticket.uploadId)`) to finalize the asset.
+- Always use `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (`auth.storage.*`) for authenticated apps, `ctx.assets.*` in Backant actions/flows/jobs, or `backant storage` in the CLI.
 
 ## How Direct Frontend-to-R2 Uploads Work (3 Steps)
 1. **Presign (Backant BE)**: Frontend sends metadata only (`filename`, `mimeType`, `size`, `visibility`) with the user's `Authorization: Bearer <token>` to Backant BE. Backant verifies auth, MIME safety, and project quota, then returns a short-lived signed `PUT` URL scoped strictly to `tenants/{tenantId}/projects/{serverId}/envs/{env}/assets/{assetId}`.
