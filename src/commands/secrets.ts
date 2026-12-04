@@ -66,11 +66,11 @@ targetOptions(
     }
 
     const appBase = ctx.apiUrl.includes("staging")
-      ? "https://staging.app.backant.io"
+      ? "https://staging-app.backant.app"
       : ctx.apiUrl.includes("localhost") || ctx.apiUrl.includes("127.0.0.1")
         ? "http://localhost:3000"
-        : "https://app.backant.io";
-    const link = `${appBase}/servers/${encodeURIComponent(ctx.serverId)}/settings?tab=email-secrets&env=${encodeURIComponent(ctx.env)}&missing=${encodeURIComponent(name)}`;
+        : "https://app.backant.app";
+    const link = `${appBase}/backend-studio/settings?serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}&tab=email-secrets&missing=${encodeURIComponent(name)}`;
     console.log(`Secret ${name} is not configured for ${ctx.env}.`);
     console.log(`Open this link to link from your Account Vault or add it:\n  ${link}`);
 

@@ -16,7 +16,7 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 ## Starting in a new or empty folder
 - If neither `backant.config.json` nor `bestudio.config.json` exists yet in the target folder, initialize the Backant project with `backant init <project-name>` (or `backant init .` inside an existing directory).
 - Check active authentication and target environment with `backant whoami` or `backant status`. Never invent credentials, ask the user to paste secrets into files, or suggest `backant secrets set KEY "value"`.
-- When a secret (such as `OPENAI_API_KEY` or `EMAIL_RESEND_API_KEY`) is needed, run `backant secrets ensure <KEY> --env <env>` (or `--no-wait`) and give the user the printed Dashboard link so they can link it from their Account Vault or add it securely in the browser. For CI/automation, use `backant secrets set <KEY> --from-env <VAR> --env <env>`.
+- When a secret (such as `OPENAI_API_KEY` or `EMAIL_RESEND_API_KEY`) is needed, NEVER invent or guess a dashboard URL manually. ALWAYS run `backant secrets ensure <KEY> --env <env>` (or `--no-wait`) and give the user the exact Dashboard link printed by the CLI so they can link it from their Account Vault or add it securely in the browser. For CI/automation, use `backant secrets set <KEY> --from-env <VAR> --env <env>`.
 
 ## Validate & deploy safely
 - Always run `backant validate` after changing Backant project files and fix any reported errors before finishing.
