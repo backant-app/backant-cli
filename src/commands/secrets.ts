@@ -21,7 +21,12 @@ targetOptions(secrets.command("list")).action(async (options: { server?: string;
   try {
     const ctx = await withServer(options);
     const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/secrets`);
-    console.log(JSON.stringify({ env: ctx.env, secrets: result.data.secrets }, null, 2));
+    const secretsList = (result.data?.secrets || []).map((item: any) => ({
+      name: item.name,
+      configured: item.configured,
+      source: item.source === "vault" ? `vault:${item.vaultAlias || "default"}` : (item.source || "env"),
+    }));
+    console.log(JSON.stringify({ env: ctx.env, secrets: secretsList }, null, 2));
   } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
 });
 
@@ -37,13 +42,19 @@ targetOptions(secrets.command("set <name>").requiredOption("--from-env <variable
   } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
 });
 
-targetOptions(secrets.command("link <name>")).action(async (name: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+targetOptions(
+  secrets
+    .command("link <name>")
+    .option("--alias <alias>", "Account Vault label/alias to link (default: default)")
+).action(async (name: string, options: { alias?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
   try {
     const ctx = await withServer(options);
     const result = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/secrets/link`, {
-      method: "POST", body: JSON.stringify({ names: [name] }),
+      method: "POST",
+      body: JSON.stringify({ items: [{ name, ...(options.alias ? { alias: options.alias } : {}) }] }),
     });
-    console.log("✔ Linked from Account Vault for " + ctx.env + ": " + result.data.linked.join(", "));
+    const linkedInfo = (result.data?.items || []).map((it: any) => `${it.name} (${it.alias})`).join(", ") || result.data?.linked?.join(", ");
+    console.log("✔ Linked from Account Vault for " + ctx.env + ": " + linkedInfo);
   } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
 });
 

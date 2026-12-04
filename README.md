@@ -212,9 +212,19 @@ backant format models
 | `backant data` | Canlı model kayıtlarını oku |
 | `backant logs` | Action çalıştırma loglarını oku |
 | `backant auth` | Uygulama authentication/access ayarlarını yönet |
-| `backant secrets` | Şifreli server environment secret'larını yönet |
+| `backant secrets` | Şifreli server environment secret'larını ve Account Vault bağlantılarını yönet (`ensure`, `link`, `list`, `set`, `unset`) |
 | `backant skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
 | `backant skill sync [--force]` | Proje agent yönergelerini kur veya güncelle |
+
+### Secret Yönetimi ve Account Vault
+
+API key ve gizli bilgileri terminal geçmişine veya `.env` dosyalarına yazmadan güvenle bağlamak için:
+
+- `backant secrets ensure <KEY> --env <dev|staging|prod> [--no-wait]`: Secret tanımlı değilse `app.backant.app/connect/secret` linki üretir ve tarayıcıdan onaylanana kadar bekler.
+- `backant secrets link <KEY> [--alias <label>] --env <env>`: Hesabındaki Account Vault'ta kayıtlı bir secret'ı (opsiyonel etiketle) seçili ortama bağlar.
+- `backant secrets list --env <env>`: Ortamdaki secret'ları ve kaynaklarını (`env` veya `vault:<alias>`) listeler.
+- `backant secrets set <KEY> --from-env <VAR> --env <env>`: CI/otomasyonlar için yerel ortam değişkeninden secret yükler.
+- `backant secrets unset <KEY> --env <env>`: Secret veya Account Vault bağlantısını ortamdan kaldırır.
 
 ## CLI yayınlama (maintainer)
 
