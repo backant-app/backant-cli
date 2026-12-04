@@ -71,14 +71,43 @@ const saved = await ctx.assets.create(
 );
 
 const signed = await ctx.assets.getSignedUrl(saved.id, { expiresInSeconds: 300 });
+const fileData = await ctx.assets.getBuffer(saved.id); // { buffer, mimeType, size, filename, toBlob(), toFile() }
 const ticket = await ctx.assets.getUploadUrl({
   filename: "recording.mp4",
   mimeType: "video/mp4",
   size: 20 * 1024 * 1024,
   visibility: "private",
 });
+// After client PUT to ticket.uploadUrl:
+const completed = await ctx.assets.completeUpload(ticket.uploadId);
 const files = await ctx.assets.list({ type: "image", limit: 20 });
 await ctx.assets.delete(saved.id);
+```
+
+Custom HTTP routes also support `multipart/form-data` uploads up to 25 MB per file (50 MB total, 5 files max by default):
+
+```ts
+export default async function (req, res) {
+  const file = req.files?.[0]; // { fieldname, originalname, mimetype, size, buffer, toBlob(), toFile() }
+  if (!file) return res.status(400).json({ error: "No file uploaded" });
+
+  // Use file.toBlob() or file.toFile() when forwarding via FormData + fetch
+  const form = new FormData();
+  form.append("file", file.toFile());
+  return { filename: file.originalname, size: file.size };
+}
+```
+
+For Speech-to-Text (Groq / OpenAI Whisper with automatic 429 retry), use `ctx.services.stt.transcribe`:
+
+```ts
+const transcript = await ctx.services.stt.transcribe({
+  assetId: saved.id, // or buffer: file.buffer
+  provider: "groq", // "groq" | "openai"
+  language: "tr",
+  prompt: "Previous sentence context for terminology consistency.",
+});
+// transcript => { text, segments, words, duration, provider, model }
 ```
 
 ## 3. CLI Commands (`backant storage`)

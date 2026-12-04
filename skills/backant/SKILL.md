@@ -21,6 +21,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Keep edits within the requested project area and preserve unrelated files and user instructions.
 - Do not invent schemas, fields, node types, or runtime APIs. Use existing definitions, the reference file, and validation errors as evidence.
 - For Route actions (`routes/*/action.ts`), use `export default async function (ctx)` (or `(req, res)` for legacy HTTP handlers) — never inline arrow exports — and follow the sandbox rules in `references/project-definitions.md`.
+- Custom routes automatically parse `multipart/form-data` into `req.files` (default `25 MB`/file, `50 MB` total; use `file.toFile()` / `file.toBlob()` with `FormData`), and both Actions and Jobs have unified `fetch()` (`30s` default timeout, `25 MB` response cap), `Blob`, `File`, `FormData`, `ctx.assets.getBuffer()`, `ctx.assets.completeUpload()`, and `ctx.services.stt.transcribe()`.
 - For `models.<Model>` operations in actions, flows, and jobs, follow the exact `Models Runtime API` contract in `references/project-definitions.md` (do not guess Mongoose/Mongo driver signatures).
 - For Flow action code, follow the `(ctx, input)` interface described in `references/project-definitions.md`.
 - Do not expose credentials, tokens, or secret values in files, command output, or the final response.
