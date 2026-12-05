@@ -7,6 +7,22 @@ import {
   isUpdateAvailable,
   writeUpdateCache,
 } from "../utils/update-notifier.js";
+import { getApplicableBreakingChanges } from "../utils/contract-v2.js";
+
+function printBreakingChangeNotices(fromVersion: string, toVersion: string): void {
+  const notices = getApplicableBreakingChanges(fromVersion, toVersion);
+  if (notices.length === 0) return;
+
+  console.log("");
+  for (const notice of notices) {
+    console.log(`⚠ Breaking Change in v${notice.version}: ${notice.title}`);
+    for (const line of notice.summary) {
+      console.log(`  • ${line}`);
+    }
+    console.log(`  → Upgrade existing projects with: ${notice.actionCommand}`);
+  }
+  console.log("");
+}
 
 export interface UpgradeOptions {
   check?: boolean;
@@ -58,6 +74,7 @@ async function runUpgrade(options: UpgradeOptions): Promise<void> {
       `ℹ Update available: ${CLI_PACKAGE_NAME} ${currentVersion} → ${latestVersion}`
     );
     console.log(`  Run: backant upgrade`);
+    printBreakingChangeNotices(currentVersion, latestVersion);
     return;
   }
 
@@ -79,6 +96,7 @@ async function runUpgrade(options: UpgradeOptions): Promise<void> {
   }
 
   console.log(`✔ Upgraded ${CLI_PACKAGE_NAME} to v${latestVersion}`);
+  printBreakingChangeNotices(currentVersion, latestVersion);
 
   if (options.skillSync !== false) {
     syncGlobalSkillsAfterUpgrade();

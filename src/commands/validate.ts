@@ -12,6 +12,12 @@ import {
 import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { isCanonical } from "../utils/format-utils.js";
 import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
+import {
+  CONTRACT_V2_DIAGNOSTIC_UNTIL,
+  CONTRACT_V2_SCHEMA_VERSION,
+  inspectActionContractV2,
+  inspectRawDbUsage,
+} from "../utils/contract-v2.js";
 
 interface Config {
   name: string;
@@ -112,6 +118,17 @@ function validateConfig(
         "missing required fields: name, version, or schemaVersion"
       );
       return null;
+    }
+
+    if (
+      typeof config.schemaVersion !== "number" ||
+      config.schemaVersion < CONTRACT_V2_SCHEMA_VERSION
+    ) {
+      addError(
+        ctx,
+        configLabel,
+        `[MIGRATE-V2-000] Project uses legacy schemaVersion ${config.schemaVersion}. Backant Contract v2 requires schemaVersion: ${CONTRACT_V2_SCHEMA_VERSION} (diagnostic active until v${CONTRACT_V2_DIAGNOSTIC_UNTIL}). Run 'backant migrate' to upgrade automatically.`
+      );
     }
 
     const applicationAuth = config.applicationAuth;
@@ -301,6 +318,14 @@ function validateActionFile(
     return false;
   }
 
+  const v2Violations = inspectActionContractV2(content);
+  if (v2Violations.length > 0) {
+    for (const violation of v2Violations) {
+      addError(ctx, actionPath, violation.message);
+    }
+    return false;
+  }
+
   return true;
 }
 
@@ -466,7 +491,7 @@ function findJobReferences(
   }
 
   const content = fs.readFileSync(fullPath, "utf-8");
-  const jobRunRegex = /job\.run\(["']([^"']+)["']\)/g;
+  const jobRunRegex = /\bjobs?\.run\(["']([^"']+)["']/g;
   const jobs: string[] = [];
   let match;
 
@@ -543,6 +568,12 @@ function validateJob(
       );
       return false;
     }
+  }
+
+  const rawDbViolation = inspectRawDbUsage(content);
+  if (rawDbViolation) {
+    addError(ctx, `jobs/${jobId}/job.ts`, rawDbViolation.message);
+    return false;
   }
 
   return true;
@@ -1854,7 +1885,98 @@ function validateFlowActionCode(
     return false;
   }
 
+  const rawDbViolation = inspectRawDbUsage(trimmed);
+  if (rawDbViolation) {
+    addError(ctx, nodeLabel, rawDbViolation.message);
+    return false;
+  }
+
   return true;
+}
+
+function collectFlowOutgoingNodeIds(node: Record<string, any>): string[] {
+  const targets: string[] = [];
+  const pushTarget = (nodeId: unknown) => {
+    if (typeof nodeId === "string" && nodeId.trim() !== "") {
+      targets.push(nodeId);
+    }
+  };
+
+  if (node.next !== undefined) {
+    if (Array.isArray(node.next)) {
+      for (const ref of node.next) pushTarget(ref?.nodeId);
+    } else if (isPlainObject(node.next)) {
+      pushTarget(node.next.nodeId);
+    }
+  }
+
+  if (node.type === "if") {
+    if (isPlainObject(node.then)) pushTarget(node.then.nodeId);
+    if (isPlainObject(node.else)) pushTarget(node.else.nodeId);
+  } else if (node.type === "switch") {
+    if (Array.isArray(node.cases)) {
+      for (const c of node.cases) {
+        if (isPlainObject(c?.next)) pushTarget(c.next.nodeId);
+      }
+    }
+    if (isPlainObject(node.default)) pushTarget(node.default.nodeId);
+  } else if (node.type === "human" && typeof node.onTimeout === "string") {
+    pushTarget(node.onTimeout);
+  }
+
+  return targets;
+}
+
+function validateAcyclicFlowNodes(
+  nodes: Record<string, any>,
+  entry: string,
+  contextLabel: string,
+  ctx: ValidationContext
+): void {
+  const state = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  let reportedCycle = false;
+
+  const dfs = (nodeId: string) => {
+    if (reportedCycle) return;
+    state.set(nodeId, 1);
+    stack.push(nodeId);
+
+    const node = nodes[nodeId];
+    if (isPlainObject(node)) {
+      for (const nextId of collectFlowOutgoingNodeIds(node)) {
+        if (!Object.prototype.hasOwnProperty.call(nodes, nextId)) continue;
+        const nextState = state.get(nextId) ?? 0;
+        if (nextState === 1) {
+          const cycleStart = stack.indexOf(nextId);
+          const cyclePath = [...stack.slice(cycleStart), nextId].join(" -> ");
+          addError(
+            ctx,
+            contextLabel,
+            `[FLOW-DAG-001] Cycle detected in flow graph (${cyclePath}). Flows must be Directed Acyclic Graphs (DAGs) to guarantee deterministic execution and TypeScript code export; use a "loop" or "retry" node for iteration.`
+          );
+          reportedCycle = true;
+          break;
+        }
+        if (nextState === 0) {
+          dfs(nextId);
+          if (reportedCycle) break;
+        }
+      }
+    }
+
+    stack.pop();
+    state.set(nodeId, 2);
+  };
+
+  if (Object.prototype.hasOwnProperty.call(nodes, entry)) {
+    dfs(entry);
+  }
+  for (const nodeId of Object.keys(nodes)) {
+    if (!reportedCycle && (state.get(nodeId) ?? 0) === 0) {
+      dfs(nodeId);
+    }
+  }
 }
 
 function validateFlowGraph(
@@ -1930,6 +2052,7 @@ function validateFlowGraph(
       assetsConfig,
       ctx
     );
+    validateAcyclicFlowNodes(subgraph.nodes, subgraph.entry, subgraphLabel, ctx);
   };
 
   for (const [nodeId, node] of Object.entries(nodes)) {
@@ -2231,6 +2354,12 @@ function validateFlows(
       assetsConfig,
       ctx
     );
+    validateAcyclicFlowNodes(
+      flowDef.flow.nodes,
+      flowDef.flow.entry,
+      flowDef.filePath,
+      ctx
+    );
 
     if (ctx.errors.length === errorsBefore) {
       ctx.stats.flows++;
@@ -2302,10 +2431,10 @@ export function validateProject(
 }
 
 export const validateCommand = new Command("validate")
-  .description("Validate BE Studio project structure")
+  .description("Validate Backant project structure and Contract v2 definitions")
   .action(() => {
     const projectRoot = process.cwd();
-    console.log("🔍 Validating BE Studio project...\n");
+    console.log("🔍 Validating Backant project...\n");
     const result = validateProject(projectRoot);
     for (const info of getProjectSkillVersionInfo(projectRoot)) {
       console.log(`ℹ ${info}`);

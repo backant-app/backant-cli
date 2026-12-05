@@ -76,11 +76,12 @@ describe("push", () => {
     const snap = generatePushSnapshot(root, {
       name: "sample-api",
       version: "0.1.0",
-      schemaVersion: 1,
+      schemaVersion: 2,
       autoFormat: true,
     });
 
     assert.equal(snap.project.name, "sample-api");
+    assert.equal(snap.project.schemaVersion, 2);
     assert.equal(snap.flows?.length, 1);
     assert.equal(snap.flows?.[0].id, "welcome-user");
 
@@ -103,7 +104,7 @@ describe("push", () => {
     const snap = generatePushSnapshot(root, {
       name: "sample-api",
       version: "0.1.0",
-      schemaVersion: 1,
+      schemaVersion: 2,
     });
     const algoHash = calculateAlgorithmHash();
 

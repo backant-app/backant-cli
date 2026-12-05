@@ -229,12 +229,12 @@ describe("validateProject", () => {
         "}\n"
     );
 
-    // Update route action to use services.tts and assets.get
+    // Update route action to use ctx.services.tts and ctx.assets
     writeText(
       path.join(root, "routes", "hello", "action.ts"),
-      "export default async function (req, res) {\n" +
-        "  const url = this.assets.get('123');\n" +
-        "  res.json({ ok: true, tts: !!this.services.tts, url });\n" +
+      "export default async function (ctx) {\n" +
+        "  const url = await ctx.assets.getSignedUrl('123');\n" +
+        "  return { ok: true, tts: !!ctx.services.tts, url };\n" +
         "}\n"
     );
 

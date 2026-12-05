@@ -1,16 +1,29 @@
-# Model, Route, Action, and Flow definitions
+# Model, Route, Action, and Flow definitions (Contract v2 — `schemaVersion: 2`)
 
-Use this reference when creating or changing a model, HTTP route, action, job, or Flow. Prefer valid examples already present in the project; `backant validate` is the final structural check.
+Use this reference when creating or changing a model, HTTP route, action, job, or Flow. Prefer valid examples already present in the project; `backant validate` is the final structural check. If an existing project still uses `schemaVersion: 1` or legacy `(req, res)` / `this.*` syntax, run `backant migrate` first. <!-- legacy-allow -->
 
-## Routes & Actions
+## Routes & Actions (`routes/<route-folder>/`)
 
 - Store each route in `routes/<route-folder>/route.json` with `method` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), `path` (starting with `/`), and either `action` (e.g. `"./action.ts"`) or `flow` (a flow folder ID).
-- Store HTTP action handlers in `.ts` files (typically `routes/<route-folder>/action.ts`) using a **named or anonymous default function export**: `export default async function (ctx) { ... }` (or `(req, res)` for legacy Express-style handlers).
-- Inline arrow default exports (`export default async (ctx) => ...`) and named-only exports (`export const handler = ...`) are rejected by `backant validate`.
+- Store HTTP action handlers in `.ts` files (typically `routes/<route-folder>/action.ts`) using a **named or anonymous default function export with a single `(ctx)` parameter**:
+  `export default async function (ctx) { ... }`
+- Inline arrow default exports (`export default async (ctx) => ...`), named-only exports (`export const handler = ...`), multi-parameter `(req, res)` signatures, `this.*` bindings, `res.json()`, and raw `ctx.db.collection()` calls are rejected by `backant validate` (`[MIGRATE-V2-*]`). <!-- legacy-allow -->
+- **Request & Response on `ctx`:**
+  - Read request inputs from `ctx.req`: `ctx.req.body`, `ctx.req.params`, `ctx.req.query`, `ctx.req.headers`, `ctx.req.files`, `ctx.req.user`, `ctx.req.method`, `ctx.req.path`.
+  - Return JSON (`200 OK`) by returning a plain serializable object: `return { ok: true, items };`.
+  - Return a custom HTTP status or response headers with `return ctx.json({ error: "Not found" }, 404)` or `return ctx.json({ data: created }, 201, { "x-request-mode": "created" })`.
+  - Raise deterministic HTTP errors from anywhere in the handler via `ctx.error(400, "TITLE_REQUIRED", "Title is required")`.
+- **Unified Ecosystem Capabilities on `ctx` (Routes, Flows, and Jobs):**
+  - `ctx.models.<Model>` — Validated Model CRUD API (enforces Zod schemas and `applicationAuth.dataPolicies`).
+  - `ctx.services` — Configured platform services (`llm`, `tts`, `stt`, `image`, `pdf`, `csv`, `json`, `video`, `email`, `alignment`).
+  - `ctx.assets` — Built-in Cloudflare R2 object storage (`getUploadUrl`, `completeUpload`, `getSignedUrl`, `getBuffer`, `create`, `list`, `delete`).
+  - `ctx.jobs` — Durable BullMQ background job queue (`await ctx.jobs.run(jobId, payload)`).
+  - `ctx.secrets` — Frozen environment & Account Vault secrets (`ctx.secrets.GEMINI_API_KEY`).
+  - `ctx.env` (`"dev" | "staging" | "prod"` in Routes; `{ serverId, env, userId?, tenantId? }` in Flows), `ctx.signal` (`AbortSignal`), `ctx.config` (`config.ts` exports).
 - TypeScript type annotations (`: any`, `interface`, `type`, `as const`), top-level `const` declarations, and helper functions above `export default async function` are supported and transpiled for the sandbox.
-- **Sandbox restrictions:** Do not use runtime `import` statements (other than `import type`), `import()`, `require()`, `process.`, `fs.`, `global.`, `eval()`, `Function()`, `child_process`, `__dirname`, or `__filename`. Use `ctx.db`, `ctx.services`, `ctx.assets`, `ctx.jobs`, and `fetch()` (`25 MB` max response; `fetch()` inherits the enclosing Action `60s`/`90s` or Job `300s`/`600s` `AbortSignal` deadline; `Blob`, `File`, and `FormData` are available in both Action and Job sandboxes).
+- **Sandbox restrictions:** Do not use runtime `import` statements (other than `import type`), `import()`, `require()`, `process.`, `fs.`, `global.`, `eval()`, `Function()`, `child_process`, `__dirname`, `__filename`, or raw `ctx.db`. Use `ctx.models`, `ctx.services`, `ctx.assets`, `ctx.jobs`, `ctx.secrets`, and `fetch()` (`25 MB` max response; `fetch()` inherits the enclosing Action `60s`/`90s` or Job `300s`/`600s` `AbortSignal` deadline; `Blob`, `File`, and `FormData` are available in both Action and Job sandboxes). <!-- legacy-allow -->
 - **Execution Timeouts & Sync vs Background Jobs:** Synchronous HTTP actions are for interactive requests (`60s` default; exceptionally override up to `90000ms` via `config.ts` using `export const timeoutMs = { value: 90000, options: { type: "number", label: "Action Timeout (ms)" } }`). For slow LLM/TTS/vision/batch work that may exceed `35-45s` — and **mandatorily** for anything over `90s` — enqueue a Background Job via `ctx.jobs.run(jobId, payload)` (fire-and-forget returning `{ jobId }`, then track via job status / realtime; jobs have a `300s` default / `600s` max deadline budget). Avoid blocking HTTP actions with `ctx.jobs.run(..., { wait: true })` for slow workloads.
-- **Multipart uploads:** Custom routes automatically parse `multipart/form-data` (default: `25 MB` per file, `50 MB` total, `5` files max). Text fields populate `req.body` and uploaded files populate `req.files` with `{ fieldname, originalname, mimetype, size, buffer, toBlob(), toFile() }`.
+- **Multipart uploads:** Custom routes automatically parse `multipart/form-data` (default: `25 MB` per file, `50 MB` total, `5` files max). Text fields populate `ctx.req.body` and uploaded files populate `ctx.req.files` with `{ fieldname, originalname, mimetype, size, buffer, toBlob(), toFile() }`.
 
 ## Models
 
@@ -21,9 +34,9 @@ Use this reference when creating or changing a model, HTTP route, action, job, o
 - Supported field types are `string`, `number`, `boolean`, `date`, `object`, `array`, and `objectId`.
 - Indexes are optional; each index needs a non-empty `fields` array.
 
-### Models Runtime API (`this.models.<Model>` / `ctx.models.<Model>`)
+### Models Runtime API (`ctx.models.<Model>`)
 
-In Route actions (`this.models.<Model>` or `ctx.models.<Model>`), Flow actions (`ctx.models.<Model>`), and Jobs (`ctx.models.<Model>`), each defined model exposes:
+In Route actions (`ctx.models.<Model>`), Flow actions (`ctx.models.<Model>`), and Jobs (`ctx.models.<Model>`), each defined model exposes:
 
 - `validate(data)` → `{ valid: boolean, errors?: Array<{ field, message, value? }> }`
 - `find(query?, options?)` → `Promise<any[]>` (`options`: `{ sort?, limit?, skip?, projection? }`)
@@ -42,14 +55,15 @@ Important runtime rules:
 - `createdAt` and `updatedAt` are **server-managed** (`updatedAt` is overwritten with the server's `new Date()` on every update). Always check `result.success` to verify an operation succeeded — never compare `result.data.updatedAt` against a client-computed timestamp.
 - Write/delete methods return a `{ success, data?, error?, count? }` envelope, whereas `find`/`findOne`/`findOneById` return the model data object(s) directly.
 
-## Flows
+## Flows (`flows/<flow-id>/flow.json`)
 
 - Store each Flow in `flows/<flow-id>/flow.json`.
 - The root object needs a non-empty `entry` node ID and a `nodes` object. The entry value must be a key in `nodes`.
 - Each node’s `id` must match its key. `nodeName` must be unique within the Flow and match `/^[a-zA-Z][a-zA-Z0-9_]*$/`.
 - Supported node types are `trigger`, `action`, `if`, `switch`, `loop`, `parallel`, `retry`, `delay`, `subflow`, and `human`.
+- **Strict DAG Invariant (`[FLOW-DAG-001]`):** Every Flow graph (and every `loop`, `retry`, and `parallel` subgraph) must be a **Directed Acyclic Graph (DAG)** with zero back-edge cycles. Always express iteration using `loop` or `retry` nodes so Flows remain deterministically executable and compilable to structured TypeScript.
 - A node transition uses an object such as `"next": { "nodeId": "saveProject" }`; the referenced node must exist.
-- An `action` needs non-empty code using the `(ctx, input)` signature. The Flow runtime exposes model operations through `ctx.models`.
+- An `action` node needs non-empty code using the `(ctx, input)` signature (`export default async function (ctx, input) { ... }`). The Flow runtime exposes `ctx.models`, `ctx.services`, `ctx.assets`, `ctx.jobs`, `ctx.secrets`, `ctx.vars`, `ctx.results`, and `ctx.trigger`.
 - An `if` node needs a non-empty `condition` and a valid `then` reference; `else` is optional.
 
 For less common node types, inspect a working project example and the detailed errors from `backant validate`. Do not infer runtime behavior from structural validity alone.

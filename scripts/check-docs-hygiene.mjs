@@ -50,6 +50,11 @@ const FORBIDDEN_PATTERNS = [
     regex: /\b30s\s+default\b|30000ms\s+default/i,
     hint: "The hardcoded 30s fetch timeout was removed; document unified Action (60s/90s) and Job (300s/600s) AbortSignal deadlines.",
   },
+  {
+    name: "retired-contract-v1-action",
+    regex: /\bthis\.(models|job|services|assets|secrets)\b|\bctx\.db\.collection\b|export\s+default\s+async\s+function\s*\(\s*req\s*,\s*res\s*\)/,
+    hint: "Contract v1 '(req, res)', 'this.*', and 'ctx.db.collection' are retired; document Contract v2 'export default async function (ctx)' with ctx.req / ctx.models / ctx.jobs / ctx.secrets (or add <!-- legacy-allow --> for migration notes).",
+  },
 ];
 
 const violations = [];

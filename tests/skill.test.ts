@@ -111,10 +111,10 @@ describe("backant skill commands", () => {
       `Local skill version (0.0.0) differs from CLI (${getCliVersion()}). Run 'backant skill sync' to update.`,
     ]);
 
-    fs.writeFileSync(path.join(project, "bestudio.config.json"), JSON.stringify({
+    fs.writeFileSync(path.join(project, "backant.config.json"), JSON.stringify({
       name: "skill-version-test",
       version: "0.1.0",
-      schemaVersion: 1,
+      schemaVersion: 2,
     }));
     const validate = runCli(project, "validate");
     assert.equal(validate.status, 0, validate.stdout + validate.stderr);

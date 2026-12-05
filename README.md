@@ -201,8 +201,9 @@ backant format models
 
 | Komut | Açıklama |
 |-------|----------|
-| `backant init <name>` | Yeni proje oluştur |
-| `backant validate` | Projeyi doğrula |
+| `backant init <name>` | Yeni proje oluştur (`schemaVersion: 2`) |
+| `backant validate` | Projeyi, Contract v2 handler imzalarını ve kesin Flow DAG yapısını doğrula |
+| `backant migrate [--dry-run]` | Eski (`schemaVersion: 1` / `(req, res)`) projeleri otomatik Contract v2'ye geçir | <!-- legacy-allow -->
 | `backant login [--local]` | Cloud'a veya `--local` ile lokal Backant'a giriş yap |
 | `backant snapshot [--out <file>]` | Snapshot oluştur |
 | `backant push [options]` | Projeyi Cloud'a veya `--local` hedefe yükle |
@@ -215,6 +216,7 @@ backant format models
 | `backant secrets` | Şifreli server environment secret'larını ve Account Vault bağlantılarını yönet (`ensure`, `link`, `list`, `set`, `unset`) |
 | `backant skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
 | `backant skill sync [--force]` | Proje agent yönergelerini kur veya güncelle |
+| `backant upgrade [--check]` | CLI'yi NPM üzerinden son sürüme güncelle (varsa kırılma notlarını gösterir ve global agent skill'lerini senkronlar) |
 
 ### Secret Yönetimi ve Account Vault
 

@@ -41,6 +41,7 @@ export interface StudioSnapshot {
   snapshotFormatVersion: number;
   project: {
     name: string;
+    schemaVersion?: number;
   };
   applicationAuth?: Record<string, unknown>;
   routes: Array<{
@@ -382,6 +383,7 @@ export function generateSnapshot(projectRoot: string): StudioSnapshot & {
     snapshotFormatVersion: 1,
     project: {
       name: config.name,
+      schemaVersion: config.schemaVersion,
     },
     ...(config.applicationAuth && { applicationAuth: config.applicationAuth }),
     routes: canonicalizeRoutes(routes),

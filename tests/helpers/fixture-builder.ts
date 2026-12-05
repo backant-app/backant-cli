@@ -107,10 +107,10 @@ export function createSampleProject(
     withActionRoute = true,
   } = options;
 
-  writeJson(path.join(projectRoot, "bestudio.config.json"), {
+  writeJson(path.join(projectRoot, "backant.config.json"), {
     name: "sample-api",
     version: "0.1.0",
-    schemaVersion: 1,
+    schemaVersion: 2,
     autoFormat: true,
   });
 
@@ -133,7 +133,7 @@ export function createSampleProject(
     });
     writeText(
       path.join(projectRoot, "routes", "hello", "action.ts"),
-      'export default async function (req, res) {\n  res.json({ ok: true });\n}\n'
+      'export default async function (ctx) {\n  return { ok: true, env: ctx.env };\n}\n'
     );
   }
 

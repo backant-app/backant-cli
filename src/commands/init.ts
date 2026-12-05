@@ -133,7 +133,7 @@ function scaffoldSaasTemplate(target: string): void {
   writeFileIfMissing(
     path.join(listDir, "action.ts"),
     `export default async function (ctx) {
-  const tasks = await ctx.db.collection("Task").find({}).sort({ createdAt: -1 }).limit(50).toArray();
+  const tasks = await ctx.models.Task.find({}, { sort: { createdAt: -1 }, limit: 50 });
   return { tasks };
 }
 `
@@ -157,20 +157,19 @@ function scaffoldSaasTemplate(target: string): void {
   writeFileIfMissing(
     path.join(createDir, "action.ts"),
     `export default async function (ctx) {
-  const title = String(ctx.body?.title || "").trim();
+  const title = String(ctx.req.body?.title || "").trim();
   if (!title) {
-    return { error: "title is required", status: 400 };
+    return ctx.json({ error: "title is required" }, 400);
   }
-  const now = new Date().toISOString();
-  const task = {
+  const created = await ctx.models.Task.create({
     title,
-    status: ctx.body?.status || "open",
-    priority: ctx.body?.priority || "medium",
-    createdAt: now,
-    updatedAt: now,
-  };
-  await ctx.db.collection("Task").insertOne(task);
-  return { ok: true, task };
+    status: ctx.req.body?.status || "open",
+    priority: ctx.req.body?.priority || "medium",
+  });
+  if (!created.success) {
+    return ctx.json({ error: created.error, validation: created.validation }, 400);
+  }
+  return ctx.json({ ok: true, task: created.data }, 201);
 }
 `
   );
@@ -200,7 +199,7 @@ export function initializeProject(
       {
         name,
         version: "0.1.0",
-        schemaVersion: 1,
+        schemaVersion: 2,
         autoFormat: true,
       },
       null,
@@ -227,8 +226,8 @@ export function initializeProject(
 
   writeFileIfMissing(
     path.join(helloRouteDir, "action.ts"),
-    `export default async function (req, res) {
-  res.json({ hello: "world" });
+    `export default async function (ctx) {
+  return { hello: "world", env: ctx.env };
 }
 `
   );

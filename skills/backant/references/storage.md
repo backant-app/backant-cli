@@ -93,9 +93,9 @@ await ctx.assets.delete(saved.id);
 Custom HTTP routes also support `multipart/form-data` uploads up to 25 MB per file (50 MB total, 5 files max by default):
 
 ```ts
-export default async function (req, res) {
-  const file = req.files?.[0]; // { fieldname, originalname, mimetype, size, buffer, toBlob(), toFile() }
-  if (!file) return res.status(400).json({ error: "No file uploaded" });
+export default async function (ctx) {
+  const file = ctx.req.files?.[0]; // { fieldname, originalname, mimetype, size, buffer, toBlob(), toFile() }
+  if (!file) return ctx.json({ error: "No file uploaded" }, 400);
 
   // Use file.toBlob() or file.toFile() when forwarding via FormData + fetch
   const form = new FormData();

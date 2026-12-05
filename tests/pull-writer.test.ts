@@ -155,10 +155,10 @@ describe("snapshot-writer & pull", () => {
     process.env.HOME = emptyHome;
 
     const flowJson = createWelcomeUserFlowJson();
-    writeJson(path.join(root, "bestudio.config.json"), {
+    writeJson(path.join(root, "backant.config.json"), {
       name: "pull-test",
       version: "0.1.0",
-      schemaVersion: 1,
+      schemaVersion: 2,
       autoFormat: true,
     });
     writeJson(path.join(root, ".bestudio", "snapshot.json"), {

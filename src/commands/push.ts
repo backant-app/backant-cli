@@ -150,6 +150,7 @@ interface RouteJson {
 export interface PushSnapshot {
   project: {
     name: string;
+    schemaVersion?: number;
   };
   applicationAuth?: Record<string, unknown>;
   routes: Array<{
@@ -492,6 +493,7 @@ export function generatePushSnapshot(
   return {
     project: {
       name: config.name,
+      schemaVersion: config.schemaVersion,
     },
     ...(config.applicationAuth && { applicationAuth: config.applicationAuth }),
     routes,
