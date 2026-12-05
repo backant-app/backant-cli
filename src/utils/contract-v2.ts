@@ -201,11 +201,15 @@ export function extractDefaultFunctionSignature(maskedSource: string): {
   const closeParenIdx = findMatchingParen(maskedSource, openParenIdx);
   if (closeParenIdx === -1) return null;
   const rawParams = maskedSource.slice(openParenIdx + 1, closeParenIdx);
+  // TypeScript `this: T` pseudo-parameter is erased at compile time; never count it.
+  const params = splitTopLevelParams(rawParams).filter(
+    (p) => !/^this\b\s*(?::|$)/.test(p)
+  );
   return {
     matchStart: m.index,
     openParenIdx,
     closeParenIdx,
-    params: splitTopLevelParams(rawParams),
+    params,
   };
 }
 
@@ -467,10 +471,10 @@ export function migrateActionSourceToV2(originalCode: string): {
     code = replaceOutsideStringsAndComments(
       code,
       new RegExp(
-        `\\b${escapedReq}\\.(body|params|query|headers|files|user|method|path)\\b`,
+        `(?<![.\\w$])${escapedReq}(\\??)\\.(body|params|query|headers|files|user|method|path)\\b`,
         "g"
       ),
-      (_m, prop) => `ctx.req.${prop}`
+      (_m, opt, prop) => `ctx.req${opt}.${prop}`
     );
   }
 
@@ -480,6 +484,16 @@ export function migrateActionSourceToV2(originalCode: string): {
   }
 
   const manualNotes: string[] = [];
+  const maskedAfter = maskCommentsAndStrings(code);
+  for (const ident of new Set([reqIdent, resIdent])) {
+    if (!ident || ident === "ctx") continue;
+    const esc = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?<![.\\w$])${esc}(?![\\w$])`).test(maskedAfter)) {
+      manualNotes.push(
+        `[MIGRATE-V2-MANUAL] Leftover reference to legacy '${ident}' (e.g. res.send/setHeader/redirect or passing '${ident}' as a value) needs a manual rewrite to ctx.req / ctx.json().`
+      );
+    }
+  }
   const remainingViolations = inspectActionContractV2(code);
   for (const v of remainingViolations) {
     manualNotes.push(v.message);

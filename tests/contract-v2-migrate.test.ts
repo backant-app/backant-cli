@@ -151,6 +151,23 @@ describe("Contract v2 diagnostics, DAG enforcement & backant migrate", () => {
     assert.match(joined, /\[FLOW-DAG-001\].*n1 -> n2 -> n1/);
   });
 
+  it("migrates TypeScript `this: any` typed signatures and optional-chained req access", async () => {
+    const { migrateActionSourceToV2 } = await import("../src/utils/contract-v2.js");
+    const src = `export default async function (this: any, req: any, res: any) {
+  const n = Number(req?.query?.limit);
+  const items = await this.models.Doc.find({}, { limit: n });
+  return res.json({ ok: true, items });
+}
+`;
+    const out = migrateActionSourceToV2(src);
+    assert.match(out.code, /export default async function \(ctx\) \{/);
+    assert.match(out.code, /ctx\.req\?\.query\?\.limit/);
+    assert.match(out.code, /ctx\.models\.Doc\.find/);
+    assert.match(out.code, /return \{ ok: true, items \}/);
+    assert.equal(out.manualNotes.length, 0, out.manualNotes.join("\n"));
+    assert.equal(inspectActionContractV2(out.code).length, 0);
+  });
+
   it("surfaces Contract v2 breaking-change notice across v0.5.19 -> v0.5.20+ upgrades up to v0.8.0", () => {
     assert.equal(getApplicableBreakingChanges("0.5.19", "0.5.20").length, 1);
     assert.equal(getApplicableBreakingChanges("0.5.19", "0.8.0").length, 1);
