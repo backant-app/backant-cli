@@ -6,6 +6,7 @@ type LogOptions = Options & {
   since?: string;
   errors?: boolean;
   status?: string;
+  trace?: string;
   start?: string;
   end?: string;
   page?: string;
@@ -43,6 +44,7 @@ async function listLogs(options: LogOptions): Promise<void> {
     if (options.since) query.set("since", options.since);
     if (options.start && options.end) { query.set("start", options.start); query.set("end", options.end); }
     if (status !== undefined) query.set("status", String(status));
+    if (options.trace) query.set("traceId", options.trace.trim());
     if (options.errors) query.set("errors", "true");
     const result = await request<any>(ctx, `/execution-logs?${query.toString()}`);
     const logs = (result.data || []).map(safeLog);
@@ -97,6 +99,7 @@ listCommand.option("--since <duration>", "Time window: 30m, 1h, 24h, 7d, 30d")
   .option("--end <date>", "Custom inclusive end date")
   .option("--errors", "Only executions with errors")
   .option("--status <code>", "Filter by response status")
+  .option("--trace <traceId>", "Filter by request traceId")
   .option("--page <number>", "Page number", "1")
   .option("--page-size <number>", "Records per page (max 100)", "50")
   .action(listLogs);

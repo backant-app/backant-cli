@@ -38,10 +38,11 @@ describe("logs CLI commands", () => {
     assert.match(server.requests[0].url, /serverId=server-test-123/);
     assert.match(server.requests[0].url, /env=dev/);
 
-    await execFileAsync("node", [bin, "logs", "list", "--since", "7d", "--errors", "--status", "500", ...shared], { env, encoding: "utf8" });
+    await execFileAsync("node", [bin, "logs", "list", "--since", "7d", "--errors", "--status", "500", "--trace", "tr_5191c4e08c0002ba", ...shared], { env, encoding: "utf8" });
     assert.match(server.requests[1].url, /since=7d/);
     assert.match(server.requests[1].url, /errors=true/);
     assert.match(server.requests[1].url, /status=500/);
+    assert.match(server.requests[1].url, /traceId=tr_5191c4e08c0002ba/);
 
     const fetched = await execFileAsync("node", [bin, "logs", "get", "exec-123", ...shared], { env, encoding: "utf8" });
     assert.equal(JSON.parse(fetched.stdout).log.executionId, "exec-123");
