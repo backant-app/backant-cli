@@ -159,6 +159,12 @@ describe("Contract v2 diagnostics, DAG enforcement & backant migrate", () => {
   return res.json({ ok: true, items });
 }
 `;
+    const optional = migrateActionSourceToV2(
+      "export default async function (this: any, req: any, res: any) {\n  const k = this?.config?.KEY || this?.secrets?.KEY;\n  return res.json({ k });\n}\n"
+    );
+    assert.match(optional.code, /ctx\.config\?\.KEY \|\| ctx\.secrets\?\.KEY/);
+    assert.equal(inspectActionContractV2(optional.code).length, 0);
+    assert.ok(inspectActionContractV2("export default async function (ctx) { return this?.models; }").length > 0);
     const out = migrateActionSourceToV2(src);
     assert.match(out.code, /export default async function \(ctx\) \{/);
     assert.match(out.code, /ctx\.req\?\.query\?\.limit/);

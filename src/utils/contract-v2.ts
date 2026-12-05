@@ -244,7 +244,7 @@ export function inspectActionContractV2(code: string): ContractV2Violation[] {
     }
   }
 
-  const thisMatch = /\bthis\.(models|job|jobs|services|assets|secrets|signal|config|db|req|res)\b/.exec(
+  const thisMatch = /\bthis\??\.(models|job|jobs|services|assets|secrets|signal|config|db|req|res|uuid|hash|timestamp|sleep|crypto|fetch)\b/.exec(
     masked
   );
   if (thisMatch) {
@@ -446,17 +446,17 @@ export function migrateActionSourceToV2(originalCode: string): {
   // Rewrite this.* capabilities
   code = replaceOutsideStringsAndComments(
     code,
-    /\bthis\.(models|services|assets|secrets|signal|config)\b/g,
+    /\bthis\??\.(models|services|assets|secrets|signal|config|uuid|hash|timestamp|sleep|crypto|fetch)\b/g,
     (_m, prop) => `ctx.${prop}`
   );
   code = replaceOutsideStringsAndComments(
     code,
-    /\bthis\.jobs?\b/g,
+    /\bthis\??\.jobs?\b/g,
     () => "ctx.jobs"
   );
   code = replaceOutsideStringsAndComments(
     code,
-    /\bthis\.console\b/g,
+    /\bthis\??\.console\b/g,
     () => "console"
   );
   code = replaceOutsideStringsAndComments(
