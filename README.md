@@ -210,7 +210,7 @@ backant format models
 | `backant format [domain]` | Dosyaları formatla |
 | `backant inspect` | Canlı model yapılarını ve verileri incele |
 | `backant data` | Canlı model kayıtlarını oku |
-| `backant logs` | Action çalıştırma loglarını oku |
+| `backant logs` | Action çalıştırma loglarını oku (`--errors`, `--status`, `--trace <traceId>`) |
 | `backant auth` | Uygulama authentication/access ayarlarını yönet |
 | `backant secrets` | Şifreli server environment secret'larını ve Account Vault bağlantılarını yönet (`ensure`, `link`, `list`, `set`, `unset`) |
 | `backant skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
@@ -225,6 +225,12 @@ API key ve gizli bilgileri terminal geçmişine veya `.env` dosyalarına yazmada
 - `backant secrets list --env <env>`: Ortamdaki secret'ları ve kaynaklarını (`env` veya `vault:<alias>`) listeler.
 - `backant secrets set <KEY> --from-env <VAR> --env <env>`: CI/otomasyonlar için yerel ortam değişkeninden secret yükler.
 - `backant secrets unset <KEY> --env <env>`: Secret veya Account Vault bağlantısını ortamdan kaldırır.
+
+### Log İnceleme ve Trace Korelasyonu
+
+- `backant logs list --since 24h --errors`: Yakalanmamış hataları ve `5xx` yanıtlarını listeler.
+- `backant logs list --trace <traceId>`: İstemciye dönen `traceId` (`tr_...`) ile ilgili execution logunu doğrudan bulur.
+- `backant logs get <executionId>`: `httpCalls` (varsa ağ hatası `errorCode` / `errorCause` dahil), `dbOperations` ve maskelenmiş `consoleLogs` detayını gösterir.
 
 ## CLI yayınlama (maintainer)
 

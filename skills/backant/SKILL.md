@@ -47,3 +47,4 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Never manually report an error that was already automatically reported.
 - Use `backant report --type dx` for undocumented DX or documentation problems not captured by the CLI.
 - Never attach project files, schemas, environment variables, or secrets without explicit user permission.
+- To triage failed action requests (`5xx` or `traceId: "tr_..."`), use `backant logs list --errors --since 24h` or `backant logs list --trace <traceId>`, then `backant logs get <executionId>` to inspect `httpCalls` (including `errorCode` / `errorCause` on transport failures) and `dbOperations`.
