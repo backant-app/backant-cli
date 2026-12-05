@@ -61,7 +61,7 @@ backant init my-backend
 backant init my-saas --template saas --link
 ```
 
-`backant init` scaffolds `bestudio.config.json`, `routes/`, `models/`, `jobs/`, `services/`, `assets/`, `AGENTS.md`, and local agent skill entrypoints under `.agents/skills/bestudio/` and `.claude/skills/bestudio/` without overwriting existing files.
+`backant init` scaffolds `backant.config.json`, `routes/`, `models/`, `jobs/`, `services/`, `assets/`, `AGENTS.md`, and local agent skill entrypoints under `.agents/skills/backant/` and `.claude/skills/backant/` without overwriting existing files.
 
 ### Watch & Auto-Push (`backant dev`)
 
@@ -203,7 +203,7 @@ backant format models
 |-------|----------|
 | `backant init <name>` | Yeni proje oluştur |
 | `backant validate` | Projeyi doğrula |
-| `backant login [--local]` | Cloud'a veya `--local` ile lokal BE Studio'ya giriş yap |
+| `backant login [--local]` | Cloud'a veya `--local` ile lokal Backant'a giriş yap |
 | `backant snapshot [--out <file>]` | Snapshot oluştur |
 | `backant push [options]` | Projeyi Cloud'a veya `--local` hedefe yükle |
 | `backant pull [options] [domain]` | Backend'den projeyi indir |
@@ -238,11 +238,11 @@ GitHub Actions, `package.json` sürümüyle eşleşen bir `v<version>` tag'i pus
 
 ## Proje Yapısı
 
-BE Studio projesi şu yapıya sahiptir:
+Backant projesi şu yapıya sahiptir:
 
 ```
 proje-adi/
-├── bestudio.config.json    # Proje konfigürasyonu
+├── backant.config.json     # Proje konfigürasyonu
 ├── routes/                  # Route tanımları
 │   └── ...
 ├── jobs/                    # Job tanımları (opsiyonel)

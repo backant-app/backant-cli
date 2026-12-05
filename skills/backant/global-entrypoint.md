@@ -14,7 +14,7 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 4. When implementing file uploads, downloads, media assets, presigned/multipart URLs, or built-in Storage (frontend SDK, actions/flows, or CLI), run `backant skill show --ref storage`.
 
 ## Starting in a new or empty folder
-- If neither `backant.config.json` nor `bestudio.config.json` exists yet in the target folder, initialize the Backant project with `backant init <project-name>` (or `backant init .` inside an existing directory).
+- If neither `backant.config.json` nor legacy `bestudio.config.json` exists yet in the target folder, initialize the Backant project with `backant init <project-name>` (or `backant init .` inside an existing directory). <!-- legacy-allow -->
 - Check active authentication and target environment with `backant whoami` or `backant status`. Never invent credentials, ask the user to paste secrets into files, or suggest `backant secrets set KEY "value"`.
 - When a secret (such as `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `EMAIL_RESEND_API_KEY`) is needed, NEVER invent or guess a dashboard URL manually. ALWAYS run `backant secrets ensure <KEY> --env <env>` (or `--no-wait`) and give the user the exact Dashboard link printed by the CLI so they can link it from their Account Vault or add it securely in the browser. For CI/automation, use `backant secrets set <KEY> --from-env <VAR> --env <env>`.
 - Inside `action.ts`, read connected environment/Account Vault secrets via `this.secrets.<KEY>` (e.g. `this.secrets.GEMINI_API_KEY`) or `await this.services.secrets.get("<KEY>")` — NEVER use `process.env`.

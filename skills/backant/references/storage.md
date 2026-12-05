@@ -88,6 +88,8 @@ const files = await ctx.assets.list({ type: "image", limit: 20 });
 await ctx.assets.delete(saved.id);
 ```
 
+> **Binary Upload Rule:** Never send PDF, audio, video, or image files as base64 inside `application/json` (capped at `5 MB` → `413 PAYLOAD_TOO_LARGE`). Always use `multipart/form-data` (up to `25 MB`/file) or direct R2 presigned/multipart uploads (`100 MB` single PUT / `1 GB` multipart).
+
 Custom HTTP routes also support `multipart/form-data` uploads up to 25 MB per file (50 MB total, 5 files max by default):
 
 ```ts

@@ -9,7 +9,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Discover before changing
 
-- Read the project’s `AGENTS.md` and `backant.config.json` (or `bestudio.config.json` in older projects), then inspect the files related to the requested change.
+- Read the project’s `AGENTS.md` and `backant.config.json` (or legacy `bestudio.config.json` in older projects), then inspect the files related to the requested change. <!-- legacy-allow -->
 - Start with `backant --help`; use `backant <command> --help` before relying on unfamiliar arguments or options.
 - The installed CLI is authoritative for available commands. Do not assume a command exists because another platform has it.
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.
@@ -21,7 +21,8 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Keep edits within the requested project area and preserve unrelated files and user instructions.
 - Do not invent schemas, fields, node types, or runtime APIs. Use existing definitions, the reference file, and validation errors as evidence.
 - For Route actions (`routes/*/action.ts`), use `export default async function (ctx)` (or `(req, res)` for legacy HTTP handlers) — never inline arrow exports — and follow the sandbox rules in `references/project-definitions.md`.
-- Custom routes automatically parse `multipart/form-data` into `req.files` (default `25 MB`/file, `50 MB` total; use `file.toFile()` / `file.toBlob()` with `FormData`), and both Actions and Jobs have unified `fetch()` (`30s` default timeout, `25 MB` response cap), `Blob`, `File`, `FormData`, `ctx.assets.getBuffer()`, `ctx.assets.completeUpload()`, and `ctx.services.stt.transcribe()`.
+- Custom routes automatically parse `multipart/form-data` into `req.files` (default `25 MB`/file, `50 MB` total; use `file.toFile()` / `file.toBlob()` with `FormData`). JSON/form request bodies are capped at `5 MB` (`413 PAYLOAD_TOO_LARGE`) — never send PDF/audio/video/image files as base64 JSON; use `multipart/form-data` or direct R2 presigned upload (`ctx.assets.getUploadUrl()` -> `PUT` -> `ctx.assets.completeUpload()`).
+- Both Actions and Jobs have unified `fetch()` (`25 MB` response cap; inherits the enclosing Action `60s` default / `90s` max or Background Job `300s` default / `600s` max `AbortSignal` deadline), `Blob`, `File`, `FormData`, `ctx.assets.getBuffer()`, `ctx.assets.completeUpload()`, and `ctx.services.stt.transcribe()`. For slow LLM/TTS/batch tasks (35–45s+ and mandatorily >90s), prefer `ctx.jobs.run()`.
 - **Storage Auth Rule:** `auth.storage.*` requires an active `auth.login()` session (`401` otherwise). For no-auth/single-user apps without login, issue presigned R2 URLs via backend Action `ctx.assets.getUploadUrl()` -> browser `PUT` -> `ctx.assets.completeUpload(uploadId)` instead of calling `auth.storage.*` directly.
 - For `models.<Model>` operations in actions, flows, and jobs, follow the exact `Models Runtime API` contract in `references/project-definitions.md` (do not guess Mongoose/Mongo driver signatures).
 - For Flow action code, follow the `(ctx, input)` interface described in `references/project-definitions.md`.
@@ -38,7 +39,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 - Confirm the requested target environment before deployment. `--env` selects the environment; it does not select the server.
 - Do not push unless the user asks to deploy or push. Never target production unless the user explicitly requests it.
-- The CLI defaults to BE Studio Cloud. Check `backant push --help` for the current options before pushing.
+- The CLI defaults to Backant Cloud. Check `backant push --help` for the current options before pushing.
 - After an explicitly requested push, report the selected environment and the CLI result.
 
 ## Error Reporting

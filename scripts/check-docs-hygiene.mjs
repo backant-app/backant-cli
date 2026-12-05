@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+/**
+ * Repo-isolated documentation & agent skill hygiene check for backant-cli.
+ * Checks ONLY files inside this repository (zero cross-repo filesystem coupling).
+ *
+ * Exemptions:
+ * - CHANGELOG.md / migration docs
+ * - Individual lines marked with `<!-- legacy-allow -->`
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const TARGET_FILES = [
+  "README.md",
+  "skills/backant/SKILL.md",
+  "skills/backant/global-entrypoint.md",
+  "skills/backant/project-entrypoint.md",
+  "skills/backant/references/project-definitions.md",
+  "skills/backant/references/auth-and-email.md",
+  "skills/backant/references/storage.md",
+];
+
+const FORBIDDEN_PATTERNS = [
+  {
+    name: "legacy-brand",
+    regex: /\bBE Studio\b/,
+    hint: "Use 'Backant' instead of legacy 'BE Studio' wording (or add <!-- legacy-allow --> for explicit compatibility notes).",
+  },
+  {
+    name: "legacy-cli-cmd",
+    regex: /\bbestudio\s+(init|login|push|pull|validate|format|snapshot|inspect|data|secrets|dev|auth|storage|skill|upgrade|accounts|overview|projects|report|admin|logs|status|whoami)\b/,
+    hint: "Use 'backant <command>' instead of legacy 'bestudio <command>'.",
+  },
+  {
+    name: "legacy-skill-path",
+    regex: /skills\/bestudio\b/,
+    hint: "Skill directory is 'skills/backant', not 'skills/bestudio'.",
+  },
+  {
+    name: "legacy-config-name",
+    regex: /\bbestudio\.config\.json\b/,
+    hint: "Primary project config is 'backant.config.json' (add <!-- legacy-allow --> if documenting backward compatibility).",
+  },
+  {
+    name: "retired-30s-fetch-timeout",
+    regex: /\b30s\s+default\b|30000ms\s+default/i,
+    hint: "The hardcoded 30s fetch timeout was removed; document unified Action (60s/90s) and Job (300s/600s) AbortSignal deadlines.",
+  },
+];
+
+const violations = [];
+
+for (const relPath of TARGET_FILES) {
+  if (/changelog\.md$/i.test(relPath) || /migration/i.test(relPath)) continue;
+  const fullPath = path.join(repoRoot, relPath);
+  if (!fs.existsSync(fullPath)) {
+    violations.push(`${relPath}: missing expected documentation/skill file`);
+    continue;
+  }
+
+  const lines = fs.readFileSync(fullPath, "utf8").split(/\r?\n/);
+  lines.forEach((line, index) => {
+    if (line.includes("<!-- legacy-allow -->")) return;
+    for (const rule of FORBIDDEN_PATTERNS) {
+      if (rule.regex.test(line)) {
+        violations.push(`${relPath}:${index + 1} [${rule.name}] ${rule.hint}\n  > ${line.trim()}`);
+      }
+    }
+  });
+}
+
+if (violations.length > 0) {
+  console.error("❌ backant-cli docs & skill hygiene check failed:\n");
+  for (const v of violations) {
+    console.error(`- ${v}`);
+  }
+  process.exit(1);
+}
+
+console.log(`✔ backant-cli docs & skill hygiene check passed (${TARGET_FILES.length} files verified).`);

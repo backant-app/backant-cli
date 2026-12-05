@@ -8,7 +8,7 @@ Use `backant auth templates` or `backant auth add <template>` where template is 
 
 | Task | Command |
 | --- | --- |
-| Edit roles, policies, templates in git | `bestudio.config.json` + `backant validate` + `backant push` |
+| Edit roles, policies, templates in git | `backant.config.json` + `backant validate` + `backant push` |
 | Read live config | `backant auth inspect` |
 | Sync server config into the project | `backant pull applicationAuth` |
 | Live Studio save (server owner) | `PUT /system/servers/:id/application-auth/:env` |
