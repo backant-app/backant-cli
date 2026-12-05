@@ -116,6 +116,39 @@ const transcript = await ctx.services.stt.transcribe({
 // transcript => { text, segments, words, duration, provider, model }
 ```
 
+For server-side HTML → PDF (invoices, receipts, contracts, reports, tickets), use the built-in `ctx.services.pdf.render` (isolated headless-Chromium sidecar; no npm import, no external PDF SaaS needed). Works in Actions, Flow actions, and Jobs:
+
+```ts
+export default async function (ctx) {
+  const order = await ctx.models.Order.findOneById(ctx.req.params.id);
+  const pdf = await ctx.services.pdf.render({
+    html: `<!doctype html><html><head><meta charset="utf-8"><style>
+      body { font-family: sans-serif; } h1 { color: #111; }
+    </style></head><body><h1>Invoice #${order.number}</h1></body></html>`,
+    format: "A4",            // "A3" | "A4" | "A5" | "Letter" | "Legal" | "Tabloid"
+    landscape: false,
+    margin: { top: "15mm", bottom: "15mm", left: 12, right: 12 }, // number = mm
+    footerHtml: `<html><body style="font-size:8px;width:100%;text-align:center">
+      <span class="pageNumber"></span> / <span class="totalPages"></span></body></html>`,
+  });
+  // pdf => { buffer, mimeType: "application/pdf", size, durationMs }
+  const saved = await ctx.assets.create(
+    { buffer: pdf.buffer, mimeType: pdf.mimeType },
+    { visibility: "private", metadata: { filename: `invoice-${order.number}.pdf` } }
+  );
+  const signed = await ctx.assets.getSignedUrl(saved.id, { expiresInSeconds: 300 });
+  return { assetId: saved.id, url: signed?.url };
+}
+```
+
+PDF rules:
+- **JavaScript is disabled** in the renderer: build the final HTML server-side (template literals); `<script>`, charts drawn by JS, and client frameworks will not run. Use inline SVG for charts/QR codes.
+- Only **public `https://`** images/fonts, `data:` URIs, and inline CSS load. `http://`, `file://`, `localhost`, and private-network hosts are blocked.
+- Limits: `2 MB` combined `html` + `headerHtml` + `footerHtml`, `25 MB` output PDF, `30s` per render (also capped by the enclosing Action/Job deadline). Reference large images by URL instead of base64-inlining them.
+- For bulk or multi-document generation, render inside `ctx.jobs.run()`; the renderer is concurrency-limited and returns `[PDF_RENDER_BUSY]` under load.
+- Stable error codes: `PDF_RENDER_NOT_CONFIGURED`, `PDF_RENDER_INVALID_INPUT`, `PDF_RENDER_INPUT_TOO_LARGE`, `PDF_RENDER_OUTPUT_TOO_LARGE`, `PDF_RENDER_BUSY`, `PDF_RENDER_TIMEOUT`, `PDF_RENDER_FAILED`.
+- `ctx.services.pdf.export(...)` is an alias of `render(...)`.
+
 ## 3. CLI Commands (`backant storage`)
 
 ```bash

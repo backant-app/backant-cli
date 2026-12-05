@@ -15,7 +15,7 @@ Use this reference when creating or changing a model, HTTP route, action, job, o
   - Raise deterministic HTTP errors from anywhere in the handler via `ctx.error(400, "TITLE_REQUIRED", "Title is required")`.
 - **Unified Ecosystem Capabilities on `ctx` (Routes, Flows, and Jobs):**
   - `ctx.models.<Model>` — Validated Model CRUD API (enforces Zod schemas and `applicationAuth.dataPolicies`).
-  - `ctx.services` — Configured platform services (`llm`, `tts`, `stt`, `image`, `pdf`, `csv`, `json`, `video`, `email`, `alignment`).
+  - `ctx.services` — Platform services (`llm`, `tts`, `stt`, `image`, `pdf`, `csv`, `json`, `video`, `email`, `alignment`). Built-in, always-on: `ctx.services.stt.transcribe()` and `ctx.services.pdf.render()` (HTML → PDF, see `references/storage.md`).
   - `ctx.assets` — Built-in Cloudflare R2 object storage (`getUploadUrl`, `completeUpload`, `getSignedUrl`, `getBuffer`, `create`, `list`, `delete`).
   - `ctx.jobs` — Durable BullMQ background job queue (`await ctx.jobs.run(jobId, payload)`).
   - `ctx.secrets` — Frozen environment & Account Vault secrets (`ctx.secrets.GEMINI_API_KEY`).
