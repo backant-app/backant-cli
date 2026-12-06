@@ -55,6 +55,11 @@ const FORBIDDEN_PATTERNS = [
     regex: /\bthis\.(models|job|services|assets|secrets)\b|\bctx\.db\.collection\b|export\s+default\s+async\s+function\s*\(\s*req\s*,\s*res\s*\)/,
     hint: "Contract v1 '(req, res)', 'this.*', and 'ctx.db.collection' are retired; document Contract v2 'export default async function (ctx)' with ctx.req / ctx.models / ctx.jobs / ctx.secrets (or add <!-- legacy-allow --> for migration notes).",
   },
+  {
+    name: "retired-vm2-sandbox",
+    regex: /\b(vm2|NodeVM)\b/i,
+    hint: "Legacy vm2/NodeVM was permanently removed in favor of the air-gapped gVisor studio-runner; do not reference vm2 in active docs/skills (or add <!-- legacy-allow --> for historical removal notes).",
+  },
 ];
 
 const violations = [];
