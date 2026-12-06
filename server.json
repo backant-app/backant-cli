@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.backant-app/backant-cli",
+  "title": "Backant MCP Server",
+  "description": "Official Model Context Protocol (MCP) server for Backant — validate Contract v2 backends, inspect Flow DAGs, read bundled AI skills, and query live MongoDB models.",
+  "websiteUrl": "https://backant.app/docs/mcp.html",
+  "repository": {
+    "url": "https://github.com/backant-app/backant-cli",
+    "source": "github"
+  },
+  "version": "0.5.23",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "backant-cli",
+      "version": "0.5.23",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Start the Backant stdio MCP server"
+        }
+      ]
+    }
+  ]
+}

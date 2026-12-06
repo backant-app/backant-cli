@@ -1,16 +1,27 @@
 {
   "name": "backant-cli",
-  "version": "0.5.22",
-  "description": "Command-line tooling for developing and deploying Backant projects.",
+  "version": "0.5.23",
+  "description": "Official CLI and Model Context Protocol (MCP) server for Backant — any coding agent, any frontend, one backend standard.",
+  "license": "MIT",
+  "mcpName": "io.github.backant-app/backant-cli",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/backant-app/backant-cli.git"
   },
-  "homepage": "https://github.com/backant-app/backant-cli#readme",
+  "homepage": "https://backant.app/docs/mcp.html",
   "keywords": [
     "backant",
-    "be-studio",
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "ai-agents",
+    "claude-code",
+    "cursor",
     "backend",
+    "baas",
+    "mongodb",
+    "bullmq",
+    "typescript",
     "cli"
   ],
   "type": "module",
@@ -20,7 +31,8 @@
   "files": [
     "dist",
     "bin",
-    "skills"
+    "skills",
+    "server.json"
   ],
   "bin": {
     "backant": "bin/backant.js"
