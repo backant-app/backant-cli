@@ -48,6 +48,14 @@ jobs:
       - name: Publish to Official MCP Registry (OIDC)
         run: |
           export VER="$(node -p 'require("./package.json").version')"
+          for i in $(seq 1 12); do
+            if curl -sf "https://registry.npmjs.org/backant-cli/${VER}" | grep -q "io.github.backant-app/backant-cli"; then
+              echo "npm version ${VER} with mcpName is live"
+              break
+            fi
+            echo "Waiting for npm propagation (${i}/12)..."
+            sleep 5
+          done
           node -e '
             const fs = require("fs");
             const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
