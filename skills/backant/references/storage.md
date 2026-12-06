@@ -70,7 +70,7 @@ Built-in storage is enabled by default — no `assets/storage.json` is needed un
 
 ```ts
 const saved = await ctx.assets.create(
-  { buffer, mimeType: "image/png" },
+  { buffer, mimeType: "image/png" }, // buffer accepts Buffer, Uint8Array, ArrayBuffer, or { buffer: base64Str, encoding: "base64" }
   { visibility: "private", metadata: { filename: "avatar.png" } }
 );
 
