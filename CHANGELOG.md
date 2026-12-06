@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.24] - 2026-12-06
+
+### Added
+- Automated Official MCP Registry (`io.github.backant-app/backant-cli`) publishing via GitHub Actions OIDC on every `v*` CLI release.
+
 ## [0.5.23] - 2026-12-06
 
 ### Added
