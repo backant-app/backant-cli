@@ -1,5 +1,7 @@
 # Backant CLI (`backant-cli`)
 
+> **Any coding agent. Any frontend. One backend standard.**
+
 The official CLI for building, validating, deploying, and managing **Backant** backends — designed for human engineers and AI coding agents (Claude Code, Cursor, Antigravity, Codex).
 
 - **Website:** https://backant.app
