@@ -8,12 +8,12 @@
     "url": "https://github.com/backant-app/backant-cli",
     "source": "github"
   },
-  "version": "0.5.25",
+  "version": "0.6.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "backant-cli",
-      "version": "0.5.25",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

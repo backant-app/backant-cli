@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- Platform milestone alignment for Backant's live **Zero-Trust Execution Plane** (`studio-runner` under Google `gVisor runsc`, `vm2` permanently removed): updated bundled AI coding agent skills (`SKILL.md`, `global-entrypoint.md`, `references/project-definitions.md`) with uniform Web-standard globals (`Headers`, `Request`, `Response`, `Blob`, `File`, `FormData`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `AbortController`, `crypto.randomUUID()`, `crypto.subtle`), static AST `config.ts` manifests, Tier-1 Host-side `"$secret:KEY"` header injection (`secretBindings`), DNS-pinned SSRF/stream-capped Egress Guard, pre-operation Host quotas (`200` DB / `30` HTTP / `10` Job), and 11-method `ModelQueryPolicy` + PCRE2/RE2 safe-regex boundaries.
+- Added `retired-vm2-sandbox` documentation hygiene gate (`npm run check:docs`) to prevent stale `vm2` / `NodeVM` references in agent skills.
+- Added standalone OIDC Official MCP Registry publisher workflow (`publish-mcp-registry.yml`).
+
 ## [0.5.25] - 2026-12-06
 
 ### Fixed
