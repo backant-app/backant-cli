@@ -20,8 +20,9 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 - Inside `action.ts`, Flow actions, and `job.ts`, prefer Tier-1 Host-side header injection via `secretBindings` in static `config.ts` (`headers: { Authorization: "Bearer $secret:STRIPE_KEY" }` over HTTPS) or read declared Vault secrets via `ctx.secrets.<KEY>` (e.g. `ctx.secrets.GEMINI_API_KEY`) — NEVER use `process.env` or retired `this.secrets`. <!-- legacy-allow -->
 - If an existing project fails validation with `[MIGRATE-V2-*]` (`schemaVersion: 1`, `(req, res)`, `this.*`, or `res.json()`), run `backant migrate` to upgrade it to Contract v2 (`schemaVersion: 2`). <!-- legacy-allow -->
 
-## Validate & deploy safely
+## Validate, export & deploy safely
 - Always run `backant validate` after changing Backant project files and fix any reported errors before finishing.
+- When the user wants to self-host or graduate off Backant Cloud ("Build with Backant. Own your backend."), run `backant export --out <dir>` to generate and self-verify a standalone Express + TypeScript + MongoDB + Zod + Docker Compose backend with full Auth, RBAC, Live Query SSE, Flows, Jobs, Storage, and Video Worker parity and zero Backant dependencies.
 - Do not run `backant push` or deploy unless the user explicitly asks to deploy/push, and confirm the target environment (`--env` / `--staging` / cloud) first.
 
 ## Error reporting

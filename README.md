@@ -1,6 +1,7 @@
 # Backant CLI (`backant-cli`)
 
 > **Any coding agent. Any frontend. One backend standard.**
+> **Build with Backant. Own your backend.**
 
 The official CLI for building, validating, deploying, and managing **Backant** backends — designed for human engineers and AI coding agents (Claude Code, Cursor, Antigravity, Codex).
 
@@ -121,6 +122,21 @@ backant accounts list                    # Inspect stored accounts and active se
 - `--env <dev|staging|prod>` selects the **application environment** on that server.
 - Cloud, staging, and local credentials are isolated, and projects pin their account in `.bestudio/targets.json`.
 
+### Standalone Backend Export (`backant export`) — Build with Backant. Own your backend.
+
+```bash
+backant export                           # compile & self-verify standalone backend into ./standalone
+backant export --out ./my-standalone     # custom output directory (protects existing files without --force)
+backant export --json                    # machine-readable export & verification report
+```
+
+`backant export` deterministically compiles any Contract v2 (`schemaVersion: 2`) project into an idiomatic, self-contained **Express + TypeScript + MongoDB + Zod + Docker Compose** repository with **zero Backant runtime dependencies** and full standalone runtime parity:
+
+- **Application Auth & RBAC:** JWT + scrypt, wildcard policies, per-request `modelAccess` tenant isolation, immutable ownership guards, TOTP MFA + recovery codes, Google/GitHub OAuth, magic-link & password-reset lifecycles, Organizations & invitations.
+- **Realtime & Orchestration:** Live Query SSE (`/api/live-query/*`), all 10 Flow DAG node types, and BullMQ + Redis background jobs.
+- **Storage, Media & Services:** S3/Cloudflare R2 (`@aws-sdk/client-s3`), Gotenberg HTML→PDF, OpenAI/Groq LLM, Whisper STT, TTS, Image, Resend/SMTP Email, CSV/JSON, Audio Alignment, and Chromium + FFmpeg Canvas Video Render Worker (`Dockerfile.video-worker`).
+- **Self-Verifying:** Runs dependency isolation (`0` Backant deps), `npm install`, `tsc`, and generated behavioral smoke tests automatically before completing. Unused capabilities are omitted cleanly.
+
 ### Push, Pull, Format & Snapshot
 
 ```bash
@@ -162,6 +178,7 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant pull [domain]` | Synchronize Studio edits back into local Git files |
 | `backant format [domain]` | Format project definitions into canonical Backant structure |
 | `backant snapshot [--out <file>]` | Compile a single-file JSON definition snapshot |
+| `backant export [--out <dir>]` | Deterministically compile & self-verify a standalone Express + TypeScript + MongoDB + Zod backend (zero Backant runtime deps) |
 | `backant inspect` / `backant data` | Inspect live model schemas, query records, and export NDJSON (`backant data export`) |
 | `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`) |
 | `backant logs` | Stream and filter action/flow execution logs and trace IDs |

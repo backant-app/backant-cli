@@ -36,6 +36,12 @@ Backant is a backend platform whose project definitions can be managed as files 
 3. Continue until validation succeeds. Report any remaining warning or limitation accurately.
 4. Do not claim the project is valid based only on successfully writing files.
 
+## Standalone Export (Zero Lock-In — Build with Backant. Own your backend.)
+
+- Run `backant export [--out <dir>] [--force] [--skip-install] [--json]` to deterministically compile a Contract v2 (`schemaVersion: 2`) project into a self-contained **Express + TypeScript + MongoDB + Zod** repository with **zero Backant runtime dependencies**.
+- The exported backend preserves full standalone runtime parity for every capability the project uses: **Models & Zod CRUD** (with per-request `modelAccess` tenant isolation & immutable ownership), **Application Auth** (JWT + scrypt + RBAC/wildcard policies + TOTP MFA + recovery codes + Google/GitHub OAuth + magic-link/password-reset + Organizations), **Live Query SSE** (`/api/live-query/*`), **Flow DAG** (all 10 node types), **BullMQ + Redis Jobs**, **S3/Cloudflare R2 Storage**, **Services** (Gotenberg PDF, Whisper STT, OpenAI/Groq LLM, Resend/SMTP Email, TTS, Image, CSV, JSON, Audio Alignment), and **Chromium + FFmpeg Canvas Video Render Worker** (`Dockerfile.video-worker` + `docker-compose.yml`).
+- Unused services and dependencies are omitted automatically, existing non-empty output folders are protected unless `--force` is passed, secret values are never written to `.env.example`, and the CLI self-verifies dependency isolation, `npm install`, `tsc`, and generated behavioral smoke tests before reporting success.
+
 ## Push only when requested
 
 - Confirm the requested target environment before deployment. `--env` selects the environment; it does not select the server.

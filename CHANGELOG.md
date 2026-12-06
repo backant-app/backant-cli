@@ -4,6 +4,15 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-06
+
+### Added
+- **Zero-Friction, Self-Verifying Standalone Backend Export (`backant export`) — *"Build with Backant. Own your backend."***:
+  - Deterministically compiles any Contract v2 (`schemaVersion: 2`) project into a standalone **Express + TypeScript + MongoDB + Zod + Docker Compose** repository with **zero Backant runtime dependencies**.
+  - Full standalone runtime parity for every used capability: Models & Zod CRUD with per-request `modelAccess` tenant isolation & immutable ownership guards, Application Auth (JWT + scrypt + RBAC/wildcards + TOTP MFA/recovery codes + Google/GitHub OAuth + magic-link/password-reset + Organizations), Live Query SSE (`/api/live-query/*` with heartbeat, dedup, tenant isolation, disconnect/reconnect), all 10 Flow DAG node types, BullMQ + Redis background jobs, S3/Cloudflare R2 storage (`@aws-sdk/client-s3` with AWS SDK v3.729+ R2/MinIO/SeaweedFS checksum compatibility), Gotenberg HTML→PDF, OpenAI/Groq LLM, Whisper STT, TTS, Image, Resend/SMTP Email, CSV/JSON, Audio Alignment, and Chromium + FFmpeg Canvas Video Render Worker (`Dockerfile.video-worker`).
+  - Automatically omits unused dependencies, protects non-empty output directories unless `--force` is passed, never leaks secret values into `.env.example`, and self-verifies dependency isolation, `npm install`, `tsc`, and generated behavioral smoke tests.
+- Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/global-entrypoint.md`) and `README.md` with `backant export` guidance.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

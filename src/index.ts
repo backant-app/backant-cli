@@ -25,6 +25,7 @@ import { adminCommand } from "./commands/admin.js";
 import { storageCommand } from "./commands/storage.js";
 import { migrateCommand } from "./commands/migrate.js";
 import { mcpCommand } from "./commands/mcp.js";
+import { exportCommand } from "./commands/export.js";
 import { getCliVersion } from "./utils/package-info.js";
 import { initUpdateNotifier } from "./utils/update-notifier.js";
 import {
@@ -151,6 +152,7 @@ program.addCommand(adminCommand);
 program.addCommand(storageCommand);
 program.addCommand(migrateCommand);
 program.addCommand(mcpCommand);
+program.addCommand(exportCommand);
 
 await program.parseAsync(process.argv).catch((error) => {
   if (error && typeof error === "object" && "exitCode" in error) {
