@@ -1,14 +1,7 @@
 name: Backant CLI CI
 
 on:
-  push:
-    branches:
-      - "**"
-    paths-ignore:
-      - "**/*.md"
-  pull_request:
-    paths-ignore:
-      - "**/*.md"
+  workflow_dispatch:
 
 permissions:
   contents: read

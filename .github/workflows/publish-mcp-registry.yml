@@ -2,12 +2,6 @@ name: Publish to Official MCP Registry
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "server.json"
-      - ".github/workflows/publish-mcp-registry.yml"
 
 permissions:
   contents: read
