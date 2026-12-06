@@ -1,0 +1,47 @@
+name: Publish to Official MCP Registry
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "server.json"
+      - ".github/workflows/publish-mcp-registry.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Sync server.json to live npm latest version
+        run: |
+          LIVE_VER="$(curl -sf https://registry.npmjs.org/backant-cli/latest | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.version || "");')"
+          echo "Live npm version: ${LIVE_VER}"
+          if [ -z "$LIVE_VER" ]; then
+            echo "Could not resolve live npm version"
+            exit 1
+          fi
+          export LIVE_VER
+          node -e '
+            const fs = require("fs");
+            const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
+            s.version = process.env.LIVE_VER;
+            if (Array.isArray(s.packages)) {
+              for (const p of s.packages) if (p.registryType === "npm") p.version = process.env.LIVE_VER;
+            }
+            fs.writeFileSync("server.json", JSON.stringify(s, null, 2) + "\n");
+          '
+
+      - name: Publish via GitHub Actions OIDC
+        run: |
+          curl -sL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz" | tar -xz mcp-publisher
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
