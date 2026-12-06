@@ -299,6 +299,128 @@ async function dataQuery(model: string, options: Options & { filter?: string; so
   } catch (error) { printError(error); }
 }
 
+async function dataExport(
+  options: Options & {
+    out?: string;
+    model?: string;
+    pageSize?: string;
+    includeSensitive?: boolean;
+  }
+) {
+  try {
+    const ctx = await withServer(options);
+    const pageSize = Number(options.pageSize || 500);
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
+      throw new Error("--page-size must be between 1 and 1000.");
+    }
+
+    let modelNames: string[];
+    if (options.model) {
+      modelNames = [options.model];
+    } else {
+      const modelsResp = await request<ApiResponse>(
+        ctx,
+        `/api/database-explorer/models?${queryString(ctx)}`
+      );
+      modelNames = (modelsResp.data?.models || []).map((m: any) =>
+        typeof m === "string" ? m : String(m?.name || "")
+      ).filter(Boolean);
+    }
+
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const outDir = path.resolve(
+      options.out || `backant-export-${ctx.env}-${timestamp}`
+    );
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const exportedModels: Array<{
+      name: string;
+      count: number;
+      file: string;
+      redacted: boolean;
+    }> = [];
+    let totalRecords = 0;
+
+    for (const model of modelNames) {
+      const schema = options.includeSensitive ? undefined : await getSchema(ctx, model);
+      const safeFileName = `${model.replace(/[^a-zA-Z0-9._-]/g, "_")}.ndjson`;
+      const outPath = path.join(outDir, safeFileName);
+      const lines: string[] = [];
+
+      let page = 1;
+      let totalPages = 1;
+      do {
+        const data = await queryDocuments(ctx, model, { page, pageSize });
+        const docs = data.documents || [];
+        for (const doc of docs) {
+          const record = options.includeSensitive ? doc : redactDocument(doc, schema);
+          lines.push(JSON.stringify(record));
+        }
+        totalPages = Number(data.pagination?.totalPages || 1);
+        page++;
+      } while (page <= totalPages);
+
+      fs.writeFileSync(outPath, lines.length ? `${lines.join("\n")}\n` : "", "utf8");
+      exportedModels.push({
+        name: model,
+        count: lines.length,
+        file: safeFileName,
+        redacted: !options.includeSensitive,
+      });
+      totalRecords += lines.length;
+    }
+
+    const manifest = {
+      schemaVersion: 2,
+      format: "ndjson",
+      exportedAt: new Date().toISOString(),
+      serverId: ctx.serverId,
+      env: ctx.env,
+      redacted: !options.includeSensitive,
+      totalRecords,
+      models: exportedModels,
+    };
+    const manifestPath = path.join(outDir, "manifest.json");
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+    if (options.json) {
+      output({ outDir, manifestPath, ...manifest }, true);
+    } else {
+      output(
+        `✔ Exported ${totalRecords} record(s) across ${exportedModels.length} model(s) to ${outDir}\n` +
+          exportedModels.map((m) => `  - ${m.name}: ${m.count} record(s) → ${m.file}`).join("\n")
+      );
+    }
+  } catch (error) {
+    printError(error);
+  }
+}
+
+export async function exportModelDataForMcp(options: Options & { model?: string; filter?: string; sort?: string; page?: number; pageSize?: number }) {
+  const ctx = await withServer(options);
+  if (!options.model) {
+    const modelsResp = await request<ApiResponse>(ctx, `/api/database-explorer/models?${queryString(ctx)}`);
+    return { serverId: ctx.serverId, env: ctx.env, models: modelsResp.data?.models || [] };
+  }
+  const schema = await getSchema(ctx, options.model);
+  const page = options.page ?? 1;
+  const pageSize = Math.min(Math.max(options.pageSize ?? 20, 1), 100);
+  const filter = parseJsonOption(options.filter, "filter");
+  const data = await queryDocuments(ctx, options.model, {
+    filter: filter ? scopedFilter(filter) : undefined,
+    sort: scopedSort(parseSort(options.sort)),
+    page,
+    pageSize,
+  });
+  return {
+    serverId: ctx.serverId,
+    env: ctx.env,
+    model: options.model,
+    documents: (data.documents || []).map((doc: any) => redactDocument(doc, schema)),
+    pagination: data.pagination,
+  };
+}
+
 function sharedOptions(command: Command) {
   return addTargetOptions(
     command
@@ -342,6 +464,13 @@ const getCommand = sharedOptions(dataCommand.command("get <model> <id>").descrip
 getCommand.option("--id-type <type>", "ID interpretation: auto, mongo, or data", "auto").action(dataGet);
 const queryCommand = sharedOptions(dataCommand.command("query <model>").description("Query model records"));
 queryCommand.option("--filter <json>", "Mongo-style JSON filter").option("--sort <field:direction,...>", "Sort fields, for example createdAt:desc").option("--projection <fields>", "Comma-separated fields to include").option("--page <number>", "Page number", "1").option("--page-size <number>", "Records per page (max 1000)", "20").action(dataQuery);
+const exportCommand = sharedOptions(dataCommand.command("export").description("Export live model records to NDJSON + manifest.json"));
+exportCommand
+  .option("--model <name>", "Export a single model (defaults to all models)")
+  .option("--out <dir>", "Output directory for NDJSON files and manifest.json")
+  .option("--page-size <number>", "Batch size per request (max 1000)", "500")
+  .option("--include-sensitive", "Include sensitive fields without redaction (for full backups)", false)
+  .action(dataExport);
 
 // Register as a sibling command: `backant data ...`.
 export const liveDataCommand = dataCommand;

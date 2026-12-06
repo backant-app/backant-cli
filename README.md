@@ -1,6 +1,12 @@
-# Backant CLI
+# Backant CLI (`backant-cli`)
 
-The official CLI for building, validating, deploying, and managing **Backant** SaaS backends — designed to work seamlessly with AI coding agents (Claude Code, Cursor, Antigravity, Codex).
+The official CLI for building, validating, deploying, and managing **Backant** backends — designed for human engineers and AI coding agents (Claude Code, Cursor, Antigravity, Codex).
+
+- **Website:** https://backant.app
+- **Documentation:** https://backant.app/docs/
+- **AI Discovery Map:** https://backant.app/llms.txt · https://backant.app/llms-full.txt
+- **OpenAPI 3.1 Spec:** https://backant.app/openapi.json
+- **Security Policy:** https://backant.app/docs/security.html
 
 ## Requirements
 
@@ -16,13 +22,13 @@ backant --version
 ## 5-Minute SaaS & AI Agent Quickstart
 
 ```bash
-# 1. Sign in to Backant Cloud
+# 1. Sign in to Backant Cloud (OAuth 2.1 + PKCE, stored in macOS Keychain / credential store)
 backant login
 
 # 2. Install the global Backant AI skill for Claude Code, Cursor, Antigravity & Codex
 backant skill sync --global
 
-# 3. Scaffold a SaaS starter backend (Task model + CRUD routes) and link to Cloud
+# 3. Scaffold a Contract v2 SaaS starter backend (Task model + CRUD routes) and link to Cloud
 backant init my-saas-backend --template saas --link
 cd my-saas-backend
 
@@ -40,25 +46,28 @@ npm install @backant-app/auth-sdk @backant-app/live-sdk
 ```
 
 ```ts
-import { createBackantAuth } from "@backant-app/auth-sdk";
+import { createAuthSDK } from "@backant-app/auth-sdk";
 
-export const auth = createBackantAuth({
+export const auth = createAuthSDK({
   baseUrl: "https://api.backant.app",
   serverId: "<your-server-id>",
   env: "dev",
 });
 ```
 
-## Usage
+## Core Workflow
 
-### Create a Project
+### Create & Validate a Project
 
 ```bash
-# Minimal starter
+# Minimal Contract v2 starter (schemaVersion: 2)
 backant init my-backend
 
-# SaaS starter (Task model + GET/POST /tasks routes) + link remote project immediately
+# SaaS starter (Task model + GET/POST /tasks routes) + link remote server
 backant init my-saas --template saas --link
+
+# Validate schemas, Contract v2 handler signatures, and strict acyclic Flow DAGs locally
+backant validate
 ```
 
 `backant init` scaffolds `backant.config.json`, `routes/`, `models/`, `jobs/`, `services/`, `assets/`, `AGENTS.md`, and local agent skill entrypoints under `.agents/skills/backant/` and `.claude/skills/backant/` without overwriting existing files.
@@ -70,255 +79,130 @@ backant dev              # watches project files, validates, and pushes to --env
 backant dev --staging    # watches and pushes against staging stack
 ```
 
-Note: `backant dev` intentionally blocks `--env prod`; use `backant push --env prod` explicitly for production deployments.
+> `backant dev` intentionally blocks `--env prod`; use `backant push --env prod` explicitly for production deployments.
 
-### AI Coding Agent Skill
+### AI Coding Agent Skills & Built-in MCP Server
 
 ```bash
-backant skill sync --global
-backant skill show
+backant skill sync --global              # install/update global skill for AI coding agents
+backant skill sync                       # sync project-local AGENTS.md & skill entrypoints
+backant skill show                       # print bundled SKILL.md
 backant skill show --ref project-definitions
+backant mcp                              # run built-in stdio MCP server (shares local Keychain auth)
 ```
 
----
+Connect any MCP-compatible client (Claude Code, Cursor, Antigravity, Codex):
 
-## Local Contributor Setup (from source)
+```json
+{
+  "mcpServers": {
+    "backant": {
+      "command": "npx",
+      "args": ["-y", "backant-cli", "mcp"]
+    }
+  }
+}
+```
+
+User-edited sections outside the managed markers are preserved unless `--force` is passed.
+
+### Target Environments & Multi-Account Safety
 
 ```bash
-git clone <repository-url>
-cd be-studio-cli
+backant login                            # Cloud / production target (https://api.backant.app)
+backant login --staging                  # Staging stack (https://staging-api.backant.app)
+backant login --local                    # Local backend stack
+backant accounts list                    # Inspect stored accounts and active selection
+```
+
+- `--local` / `--staging` selects the **server target**.
+- `--env <dev|staging|prod>` selects the **application environment** on that server.
+- Cloud, staging, and local credentials are isolated, and projects pin their account in `.bestudio/targets.json`.
+
+### Push, Pull, Format & Snapshot
+
+```bash
+backant push                             # validate, compile snapshot, and deploy
+backant push --env prod                  # deploy to production environment
+backant pull [domain]                    # pull Studio changes back to Git (routes|actions|jobs|models|flows|applicationAuth)
+backant format [domain]                  # format definitions into canonical Backant layout
+backant snapshot --out snapshot.json     # compile a single-file JSON definition snapshot
+```
+
+### Secrets & Account Vault
+
+Manage AES-256 encrypted environment secrets without leaking keys into shell history or `.env` files:
+
+- `backant secrets ensure <KEY> --env <dev|staging|prod> [--no-wait]`: Generates a browser consent link (`app.backant.app/connect/secret`) if the secret is missing and waits for confirmation.
+- `backant secrets link <KEY> [--alias <label>] --env <env>`: Links a secret from your Account Vault to the target environment.
+- `backant secrets list --env <env>`: Lists environment secrets and their source (`env` or `vault:<alias>`).
+- `backant secrets set <KEY> --from-env <VAR> --env <env>`: Sets a secret from a local environment variable (CI/automation).
+- `backant secrets unset <KEY> --env <env>`: Removes a secret or Account Vault link from an environment.
+
+### Logs & Trace Correlation
+
+- `backant logs list --since 24h --errors`: Lists uncaught errors and `5xx` responses.
+- `backant logs list --trace <traceId>`: Looks up the execution log matching a client `traceId` (`tr_...`).
+- `backant logs get <executionId>`: Inspects `httpCalls` (including network `errorCode` / `errorCause`), `dbOperations`, and masked `consoleLogs`.
+
+## Command Reference
+
+| Command | Description |
+|---------|-------------|
+| `backant init <name>` | Scaffold a new Contract v2 project (`schemaVersion: 2`) |
+| `backant validate` | Validate models, Contract v2 handlers, and strict acyclic Flow DAGs |
+| `backant migrate [--dry-run]` | Upgrade legacy Contract v1 (`schemaVersion: 1` / `(req, res)`) projects to Contract v2 | <!-- legacy-allow -->
+| `backant login [--staging\|--local]` | Authenticate via OAuth 2.1 + PKCE |
+| `backant accounts` | List, switch, rename, or log out of multiple accounts |
+| `backant overview [--json]` | Report CLI state, accounts, local projects, remote servers, and active ports |
+| `backant dev` | Watch local project files, validate, and push to `dev` on save |
+| `backant push [options]` | Compile definition snapshot and deploy |
+| `backant pull [domain]` | Synchronize Studio edits back into local Git files |
+| `backant format [domain]` | Format project definitions into canonical Backant structure |
+| `backant snapshot [--out <file>]` | Compile a single-file JSON definition snapshot |
+| `backant inspect` / `backant data` | Inspect live model schemas, query records, and export NDJSON (`backant data export`) |
+| `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`) |
+| `backant logs` | Stream and filter action/flow execution logs and trace IDs |
+| `backant auth` | Configure application auth templates, BYOP email, and organizations |
+| `backant storage` | Manage Cloudflare R2 presigned/multipart uploads and asset records |
+| `backant secrets` | Manage encrypted environment secrets and Account Vault links |
+| `backant skill` | Install, sync, or print bundled AI coding agent skills |
+| `backant upgrade [--check]` | Upgrade `backant-cli` from npm and sync global agent skills |
+
+## Standard Project Layout
+
+```text
+my-backend/
+├── backant.config.json       # Project configuration (schemaVersion: 2)
+├── AGENTS.md                 # Managed AI agent entrypoint
+├── routes/                   # HTTP routes & Contract v2 handlers
+├── models/                   # Typed MongoDB model definitions & policies
+├── flows/                    # Strict acyclic Flow DAG definitions
+├── jobs/                     # BullMQ background job handlers
+├── services/                 # BYOP service configurations
+├── assets/                   # Asset & storage configurations
+└── .bestudio/                # CLI-managed targets, snapshots & generated types
+```
+
+## Contributing & Local Development
+
+```bash
+git clone https://github.com/backant-app/backant-cli.git
+cd backant-cli
 npm install
 npm run build
-npm link
-```
-```
-
-Projedeki CLI tarafından yönetilen agent yönergelerini güncellemek için:
-
-```bash
-backant skill sync
+npm test
+npm run check:docs
 ```
 
-Kullanıcı tarafından düzenlenmiş yönergeler korunur ve `--force` verilmedikçe değiştirilmez.
-
-### Proje Doğrulama
-
-```bash
-backant validate
-```
-
-Projenizin yapısını ve dosyalarını doğrular.
-
-### Giriş Yapma
-
-Cloud'a bağlanmak için:
-
-```bash
-backant login --staging
-```
-
-Günlük geliştirme hedefi **staging**'dir (`https://staging-api.backant.app`). Varsayılan (flagsiz) hedef Cloud / production'dır (`https://api.backant.app`). Cloud, staging ve lokal kimlik bilgileri ayrı saklanır.
-
-Lokal backend'e bir kez giriş yap:
-
-```bash
-backant login --local
-backant push --local
-```
-
-Cloud'a gitmek için varsayılan hedefi kullan; tekrar login gerekmez:
-
-```bash
-backant login
-backant push --env dev
-```
-
-`--local` sunucu hedefini seçer. `--env` ise seçilen sunucudaki uygulama ortamını seçer.
-
-### Snapshot Oluşturma
-
-Projenizin snapshot'ını oluşturur:
-
-```bash
-backant snapshot
-```
-
-Özel bir çıktı dosyası belirtmek için:
-
-```bash
-backant snapshot --out snapshot.json
-```
-
-### Push (Yükleme)
-
-Projenizi backend'e yükler:
-
-```bash
-backant push
-```
-
-Canonical format kontrolünü atlamak için:
-
-```bash
-backant push --force
-```
-
-### Pull (İndirme)
-
-Backend'den projeyi indirir:
-
-```bash
-backant pull
-```
-
-Belirli bir domain'i indirmek için:
-
-```bash
-backant pull routes
-backant pull actions
-backant pull jobs
-backant pull models
-```
-
-### Format
-
-Proje dosyalarını canonical formata dönüştürür:
-
-```bash
-backant format
-```
-
-Belirli bir domain'i formatlamak için:
-
-```bash
-backant format routes
-backant format actions
-backant format jobs
-backant format models
-```
-
-## Komutlar Özeti
-
-| Komut | Açıklama |
-|-------|----------|
-| `backant init <name>` | Yeni proje oluştur (`schemaVersion: 2`) |
-| `backant validate` | Projeyi, Contract v2 handler imzalarını ve kesin Flow DAG yapısını doğrula |
-| `backant migrate [--dry-run]` | Eski (`schemaVersion: 1` / `(req, res)`) projeleri otomatik Contract v2'ye geçir | <!-- legacy-allow -->
-| `backant login [--local]` | Cloud'a veya `--local` ile lokal Backant'a giriş yap |
-| `backant snapshot [--out <file>]` | Snapshot oluştur |
-| `backant push [options]` | Projeyi Cloud'a veya `--local` hedefe yükle |
-| `backant pull [options] [domain]` | Backend'den projeyi indir |
-| `backant format [domain]` | Dosyaları formatla |
-| `backant inspect` | Canlı model yapılarını ve verileri incele |
-| `backant data` | Canlı model kayıtlarını oku |
-| `backant logs` | Action çalıştırma loglarını oku (`--errors`, `--status`, `--trace <traceId>`) |
-| `backant auth` | Uygulama authentication/access ayarlarını yönet |
-| `backant secrets` | Şifreli server environment secret'larını ve Account Vault bağlantılarını yönet (`ensure`, `link`, `list`, `set`, `unset`) |
-| `backant skill show [--ref <name>]` | Paket içindeki güncel agent yönergelerini yazdır |
-| `backant skill sync [--force]` | Proje agent yönergelerini kur veya güncelle |
-| `backant upgrade [--check]` | CLI'yi NPM üzerinden son sürüme güncelle (varsa kırılma notlarını gösterir ve global agent skill'lerini senkronlar) |
-
-### Secret Yönetimi ve Account Vault
-
-API key ve gizli bilgileri terminal geçmişine veya `.env` dosyalarına yazmadan güvenle bağlamak için:
-
-- `backant secrets ensure <KEY> --env <dev|staging|prod> [--no-wait]`: Secret tanımlı değilse `app.backant.app/connect/secret` linki üretir ve tarayıcıdan onaylanana kadar bekler.
-- `backant secrets link <KEY> [--alias <label>] --env <env>`: Hesabındaki Account Vault'ta kayıtlı bir secret'ı (opsiyonel etiketle) seçili ortama bağlar.
-- `backant secrets list --env <env>`: Ortamdaki secret'ları ve kaynaklarını (`env` veya `vault:<alias>`) listeler.
-- `backant secrets set <KEY> --from-env <VAR> --env <env>`: CI/otomasyonlar için yerel ortam değişkeninden secret yükler.
-- `backant secrets unset <KEY> --env <env>`: Secret veya Account Vault bağlantısını ortamdan kaldırır.
-
-### Log İnceleme ve Trace Korelasyonu
-
-- `backant logs list --since 24h --errors`: Yakalanmamış hataları ve `5xx` yanıtlarını listeler.
-- `backant logs list --trace <traceId>`: İstemciye dönen `traceId` (`tr_...`) ile ilgili execution logunu doğrudan bulur.
-- `backant logs get <executionId>`: `httpCalls` (varsa ağ hatası `errorCode` / `errorCause` dahil), `dbOperations` ve maskelenmiş `consoleLogs` detayını gösterir.
-
-## CLI yayınlama (maintainer)
-
-GitHub Actions, `package.json` sürümüyle eşleşen bir `v<version>` tag'i push edilince testleri ve paket kontrollerini çalıştırır, ardından NPM'e yayınlar. Depoda `NPM_TOKEN` adlı bir Actions secret tanımlı olmalıdır. Örneğin `package.json` sürümü `0.1.0` ise release tag'i `v0.1.0` olur.
-
-## Proje Yapısı
-
-Backant projesi şu yapıya sahiptir:
-
-```
-proje-adi/
-├── backant.config.json     # Proje konfigürasyonu
-├── routes/                  # Route tanımları
-│   └── ...
-├── jobs/                    # Job tanımları (opsiyonel)
-│   └── ...
-├── models/                  # Model tanımları (opsiyonel)
-│   └── ...
-├── services/               # Servis konfigürasyonları (opsiyonel)
-│   └── ...
-├── assets/                 # Asset konfigürasyonları (opsiyonel)
-│   └── ...
-└── .bestudio/              # CLI tarafından oluşturulan dosyalar
-    ├── snapshot.json       # Proje snapshot'ı
-    └── live-models.ts      # Canlı model tanımları
-```
-
-## Sorun Giderme
-
-### `backant: command not found` hatası
-
-CLI'nin düzgün kurulmadığını gösterir. Şu adımları deneyin:
-
-1. `npm run link` komutunu tekrar çalıştırın
-2. Terminal'i yeniden başlatın
-3. `which backant` komutu ile kurulum yolunu kontrol edin
-
-### Build hataları
-
-TypeScript derleme hataları için:
-
-```bash
-npm run build
-```
-
-komutunu çalıştırıp hataları kontrol edin.
-
-### Link hataları
-
-Eğer `npm link` çalışmıyorsa, manuel olarak:
-
-```bash
-npm run build
-sudo npm link
-```
-
-komutlarını deneyin (macOS/Linux için).
-
-## Geliştirme
-
-### Geliştirme Modu
-
-CLI'yi geliştirme modunda çalıştırmak için:
-
-```bash
-npm run dev -- <komut>
-```
-
-Örnek:
+To run the CLI from source during development:
 
 ```bash
 npm run dev -- validate
 ```
 
-### Test
+## Security & License
 
-Proje testleri için (eğer varsa):
-
-```bash
-npm test
-```
-
-## Lisans
-
-Bu proje private bir projedir.
-
-## Destek
-
-Sorularınız için proje yöneticileriyle iletişime geçin.
+- **Security:** See [SECURITY.md](./SECURITY.md) and https://backant.app/docs/security.html.
+- **Changelog:** See [CHANGELOG.md](./CHANGELOG.md).
+- **License:** MIT — see [LICENSE](./LICENSE).

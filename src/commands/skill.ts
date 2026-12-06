@@ -9,10 +9,13 @@ import {
   installProjectSkills,
 } from "../utils/skill-installer.js";
 
-const skillDirectory = path.join(
+const skillDirPrimary = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../skills/backant"
 );
+const skillDirectory = fs.existsSync(skillDirPrimary)
+  ? skillDirPrimary
+  : path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../skills/backant");
 
 const skillDocuments: Record<string, string> = {
   main: "SKILL.md",

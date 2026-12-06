@@ -1,6 +1,6 @@
 {
   "name": "backant-cli",
-  "version": "0.5.21",
+  "version": "0.5.22",
   "description": "Command-line tooling for developing and deploying Backant projects.",
   "repository": {
     "type": "git",
