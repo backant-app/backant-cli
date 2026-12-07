@@ -33,11 +33,21 @@ function collectFlowNodeTypes(nodes: Record<string, any> | undefined, out: Set<s
     if (typeof node.type === "string") {
       out.add(node.type);
     }
+    if (node.body && typeof node.body === "object") {
+      collectFlowNodeTypes(node.body.nodes, out);
+    }
     if (node.subgraph && typeof node.subgraph === "object") {
       collectFlowNodeTypes(node.subgraph.nodes, out);
     }
     if (Array.isArray(node.branches)) {
       for (const branch of node.branches) {
+        if (branch && typeof branch === "object") {
+          collectFlowNodeTypes(branch.nodes, out);
+        }
+      }
+    } else if (node.branches && typeof node.branches === "object") {
+      for (const bKey of Object.keys(node.branches).sort()) {
+        const branch = node.branches[bKey];
         if (branch && typeof branch === "object") {
           collectFlowNodeTypes(branch.nodes, out);
         }
@@ -54,6 +64,9 @@ function collectFlowActionCodes(nodes: Record<string, any> | undefined, out: str
     if (node.type === "action" && typeof node.code === "string") {
       out.push(node.code);
     }
+    if (node.body && typeof node.body === "object") {
+      collectFlowActionCodes(node.body.nodes, out);
+    }
     if (node.subgraph && typeof node.subgraph === "object") {
       collectFlowActionCodes(node.subgraph.nodes, out);
     }
@@ -63,8 +76,31 @@ function collectFlowActionCodes(nodes: Record<string, any> | undefined, out: str
           collectFlowActionCodes(branch.nodes, out);
         }
       }
+    } else if (node.branches && typeof node.branches === "object") {
+      for (const bKey of Object.keys(node.branches).sort()) {
+        const branch = node.branches[bKey];
+        if (branch && typeof branch === "object") {
+          collectFlowActionCodes(branch.nodes, out);
+        }
+      }
     }
   }
+}
+
+function nodeUsesInputMapping(nodes: Record<string, any> | undefined): boolean {
+  if (!nodes || typeof nodes !== "object") return false;
+  for (const node of Object.values(nodes)) {
+    if (!node || typeof node !== "object") continue;
+    if (node.inputMapping && Object.keys(node.inputMapping).length > 0) return true;
+    if (node.body?.nodes && nodeUsesInputMapping(node.body.nodes)) return true;
+    if (node.subgraph?.nodes && nodeUsesInputMapping(node.subgraph.nodes)) return true;
+    if (node.branches && typeof node.branches === "object") {
+      for (const b of Object.values(node.branches) as any[]) {
+        if (b?.nodes && nodeUsesInputMapping(b.nodes)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
@@ -170,8 +206,16 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     usesAssets = true;
   }
 
+  const hasInputMappings = (snapshot.flows || []).some(
+    (f) =>
+      nodeUsesInputMapping(f.flow?.nodes) ||
+      Boolean(f.flow?.outputMapping && Object.keys(f.flow.outputMapping).length > 0)
+  );
   const usesFlowExpressions =
-    flowNodeTypes.has("if") || flowNodeTypes.has("switch") || flowNodeTypes.has("loop");
+    hasInputMappings ||
+    flowNodeTypes.has("if") ||
+    flowNodeTypes.has("switch") ||
+    flowNodeTypes.has("loop");
   const usesHumanApprovals = flowNodeTypes.has("human");
   const usesLiveQuery = (snapshot.models?.length ?? 0) > 0;
 
@@ -229,7 +273,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   return {
     runtime: "express-typescript",
     database: "mongodb-zod",
-    queue: c.usesJobs ? "bullmq-redis" : "none",
+    queue: c.usesJobs || analysis.counts.flows > 0 ? "bullmq-redis" : "none",
     storage: c.usesAssets ? "s3-r2" : "none",
     pdf: c.usesPdf ? "gotenberg" : "none",
     stt: c.usesStt ? "whisper-http" : "none",

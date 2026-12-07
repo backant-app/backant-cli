@@ -133,7 +133,7 @@ backant export --json                    # machine-readable export & verificatio
 `backant export` deterministically compiles any Contract v2 (`schemaVersion: 2`) project into an idiomatic, self-contained **Express + TypeScript + MongoDB + Zod + Docker Compose** repository with **zero Backant runtime dependencies** and full standalone runtime parity:
 
 - **Application Auth & RBAC:** JWT + scrypt, wildcard policies, per-request `modelAccess` tenant isolation, immutable ownership guards, TOTP MFA + recovery codes, Google/GitHub OAuth, magic-link & password-reset lifecycles, Organizations & invitations.
-- **Realtime & Orchestration:** Live Query SSE (`/api/live-query/*`), all 10 Flow DAG node types, and BullMQ + Redis background jobs.
+- **Realtime & Orchestration:** Live Query SSE (`/api/live-query/*`), Durable Flow DAG Engine (all 10 node types backed by MongoDB `flow_runs` / `flow_node_runs` / transactional `flow_outbox` + BullMQ `flow-execution-queue`, fencing tokens, retry-stable `ctx.idempotencyKey`, worker-releasing `delay`/`human` waits, and `/flows/runs/:runId` inspection/cancel/resume), and BullMQ + Redis background jobs.
 - **Storage, Media & Services:** S3/Cloudflare R2 (`@aws-sdk/client-s3`), Gotenberg HTML→PDF, OpenAI/Groq LLM, Whisper STT, TTS, Image, Resend/SMTP Email, CSV/JSON, Audio Alignment, and Chromium + FFmpeg Canvas Video Render Worker (`Dockerfile.video-worker`).
 - **Self-Verifying:** Runs dependency isolation (`0` Backant deps), `npm install`, `tsc`, and generated behavioral smoke tests automatically before completing. Unused capabilities are omitted cleanly.
 

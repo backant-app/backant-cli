@@ -135,13 +135,15 @@ export function createRequestContext(
     .join("\n");
 
   const hasFlows = (snapshot.flows?.length ?? 0) > 0;
-  const flowImport = hasFlows ? `import { flows } from "../flows/index.js";\n` : "";
+  const flowImport = hasFlows
+    ? `import { flows } from "../flows/index.js";\nimport type { DurableFlowEngine } from "../lib/flow-engine.js";\n`
+    : "";
 
   const routeRegistrations = sortedRoutes
     .map((route) => {
       const method = route.method.toLowerCase();
       if (route.flowId) {
-        return `  router.${method}(${JSON.stringify(route.path)}, wrapHandler((ctx) => flows[${JSON.stringify(route.flowId)}](ctx)));`;
+        return `  router.${method}(${JSON.stringify(route.path)}, wrapFlowTrigger(${JSON.stringify(route.flowId)}));`;
       }
       if (route.actionId && actionFileMap.has(route.actionId)) {
         const safe = actionFileMap.get(route.actionId)!;
@@ -169,6 +171,7 @@ export interface RouterDeps {
   jobs?: any;
   assets?: any;
   services?: Record<string, any>;
+  ${hasFlows ? "flowEngine?: DurableFlowEngine;" : ""}
 }
 
 export function createApiRouter(deps: RouterDeps): Router {
@@ -211,7 +214,55 @@ export function createApiRouter(deps: RouterDeps): Router {
     };
   }
 
-${routeRegistrations}
+${
+  hasFlows
+    ? `  function wrapFlowTrigger(flowId: string) {
+    return async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        if (!deps.flowEngine) {
+          return wrapHandler((ctx) => flows[flowId](ctx))(req, res, next);
+        }
+        const ctx = createRequestContext(req, deps);
+        const triggered = await deps.flowEngine.trigger(flowId, ctx.req);
+        const statusUrl = \`/flows/runs/\${triggered.executionId}\`;
+        const wantsSyncWait =
+          req.query?.wait === "true" || req.headers["x-backant-execution-mode"] === "sync";
+        if (!wantsSyncWait) {
+          res.status(202).json({
+            success: true,
+            runId: triggered.executionId,
+            executionId: triggered.executionId,
+            flowId,
+            status: triggered.status,
+            statusUrl,
+          });
+          return;
+        }
+        const waitCtrl = new AbortController();
+        res.on("close", () => {
+          if (!res.writableFinished) waitCtrl.abort();
+        });
+        const waited = await deps.flowEngine.waitForRun(triggered.executionId, 15_000, waitCtrl.signal);
+        if (res.headersSent) return;
+        if (waited.settled && waited.run?.status === "completed") {
+          res.status(200).json(waited.run.output ?? { success: true, runId: triggered.executionId });
+          return;
+        }
+        res.status(202).json({
+          success: true,
+          runId: triggered.executionId,
+          executionId: triggered.executionId,
+          flowId,
+          status: waited.run?.status || "running",
+          statusUrl,
+        });
+      } catch (err) {
+        next(err);
+      }
+    };
+  }\n\n`
+    : ""
+}${routeRegistrations}
 
   return router;
 }
@@ -222,6 +273,10 @@ ${routeRegistrations}
   const serviceInits: string[] = [];
   if (arch.queue === "bullmq-redis") {
     optionalImports.push(`import { createJobsAdapter } from "./lib/queues.js";`);
+  }
+  if (hasFlows) {
+    optionalImports.push(`import { flows, flowSnapshots } from "./flows/index.js";`);
+    optionalImports.push(`import { createDurableFlowEngine, createFlowRunsRouter } from "./lib/flow-engine.js";`);
   }
   if (arch.storage === "s3-r2") {
     optionalImports.push(`import { createStorageAdapter } from "./lib/storage.js";`);
@@ -364,9 +419,31 @@ async function main() {
       : "undefined"
   };
 
-  const extraRouters = [
+  ${
+    hasFlows
+      ? `const flowEngine = await createDurableFlowEngine({
+    db,
+    redisUrl: process.env.REDIS_URL || "redis://127.0.0.1:6379",
+    flows,
+    flowSnapshots,
+    buildContext: (triggerReq, signal) => ({
+      env: process.env.NODE_ENV || "development",
+      req: triggerReq,
+      models,
+      jobs,
+      assets,
+      services,
+      secrets: process.env as Record<string, string | undefined>,
+      signal,
+      json: (data, status = 200, headers) => ({ __backantJson: true as const, status, data, headers }),
+      error: (status, code, message) => { throw new Error(\`\${status}:\${code}:\${message}\`); },
+    }),
+  });\n`
+      : ""
+  }  const extraRouters = [
     ${arch.auth !== "none" ? "createStandaloneAuthRouter(db)," : ""}
     ${arch.liveQuery !== "none" ? "createLiveQueryRouter(models)," : ""}
+    ${hasFlows ? "createFlowRunsRouter(flowEngine)," : ""}
   ];
 
   const app = createApp({
@@ -374,6 +451,7 @@ async function main() {
     jobs,
     assets,
     services,
+    ${hasFlows ? "flowEngine," : ""}
     ${arch.auth !== "none" ? "authMiddleware: createStandaloneAuthMiddleware(db)," : ""}
     extraRouters,
     healthCheck: async () => {
@@ -388,6 +466,7 @@ async function main() {
 
   const shutdown = async () => {
     server.close();
+    ${hasFlows ? "await flowEngine.close();" : ""}
     ${arch.queue === "bullmq-redis" ? "await jobs?.close();" : ""}
     ${arch.video === "chromium-ffmpeg-worker" ? "await services.video?.close?.();" : ""}
     await client.close();

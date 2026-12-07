@@ -224,4 +224,109 @@ describe("backant export — deterministic, self-verifying standalone compiler",
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("exports Durable Flow Execution Engine (flow_runs, flow_node_runs, flow_outbox, BullMQ worker, checkpoint skip, colon-free jobIds) with zero Backant deps", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-export-durable-flow-"));
+    try {
+      const projectDir = initializeProject("durable-flow-app", tmpDir);
+      fs.mkdirSync(path.join(projectDir, "flows", "order-pipeline"), { recursive: true });
+      fs.writeFileSync(
+        path.join(projectDir, "flows", "order-pipeline", "flow.json"),
+        JSON.stringify(
+          {
+            entry: "trig",
+            flowDeadlineMs: 120000,
+            nodes: {
+              trig: { id: "trig", type: "trigger", nodeName: "trig", next: { nodeId: "step1" } },
+              step1: {
+                id: "step1",
+                type: "action",
+                nodeName: "chargeCard",
+                timeoutMs: 30000,
+                code: `export default async function (ctx, input) {
+                  return { charged: (input.amount || 10) * 2, idem: ctx.idempotencyKey };
+                }`,
+                next: { nodeId: "waitStep" },
+              },
+              waitStep: {
+                id: "waitStep",
+                type: "delay",
+                nodeName: "waitStep",
+                delayMs: 5000,
+                next: { nodeId: "step2" },
+              },
+              step2: {
+                id: "step2",
+                type: "action",
+                nodeName: "notifyUser",
+                inputMapping: { charged: "results.chargeCard.charged" },
+                code: `export default async function (ctx, input) {
+                  return { notified: true, charged: input.charged };
+                }`,
+              },
+            },
+          },
+          null,
+          2
+        )
+      );
+      fs.mkdirSync(path.join(projectDir, "routes", "orders"), { recursive: true });
+      fs.writeFileSync(
+        path.join(projectDir, "routes", "orders", "route.json"),
+        JSON.stringify(
+          {
+            method: "POST",
+            path: "/orders",
+            flow: "order-pipeline",
+          },
+          null,
+          2
+        )
+      );
+
+      const outDir = path.join(tmpDir, "standalone-flow");
+      const result = exportProject(projectDir, { out: outDir, skipInstall: true });
+      assert.equal(result.success, true);
+      assert.equal(result.verification.backantDependencies, 0);
+      assert.equal(result.architecture.queue, "bullmq-redis");
+      assert.ok(result.generatedFiles.includes("src/lib/flow-engine.ts"));
+      assert.ok(result.generatedFiles.includes("src/flows/order-pipeline.ts"));
+
+      const pkg = JSON.parse(fs.readFileSync(path.join(outDir, "package.json"), "utf8"));
+      assert.ok(pkg.dependencies.bullmq, "Flow projects must include bullmq");
+      assert.ok(pkg.dependencies.ioredis, "Flow projects must include ioredis");
+      assert.ok(pkg.dependencies.jexl, "Flow projects with inputMapping must include jexl");
+
+      const engineSrc = fs.readFileSync(path.join(outDir, "src/lib/flow-engine.ts"), "utf8");
+      assert.match(engineSrc, /FLOW_RUNS_COLLECTION = "flow_runs"/);
+      assert.match(engineSrc, /FLOW_NODE_RUNS_COLLECTION = "flow_node_runs"/);
+      assert.match(engineSrc, /FLOW_OUTBOX_COLLECTION = "flow_outbox"/);
+      assert.match(engineSrc, /FLOW_EXECUTION_QUEUE = "flow-execution-queue"/);
+      assert.match(engineSrc, /\/flows\/runs\/:runId\/cancel/);
+      assert.match(engineSrc, /\/flows\/runs\/:runId\/resume/);
+
+      const routesSrc = fs.readFileSync(path.join(outDir, "src/routes/index.ts"), "utf8");
+      assert.match(routesSrc, /res\.status\(202\)\.json/);
+      assert.match(routesSrc, /wrapFlowTrigger\("order-pipeline"\)/);
+
+      // Verify helper parity (colon-free BullMQ jobId + retry-stable idempotency key)
+      const ts = await import("typescript");
+      const helperOnlySrc = engineSrc
+        .split("\n")
+        .filter((l) => !l.startsWith("import "))
+        .join("\n")
+        .slice(0, engineSrc.indexOf("async function withMongoTx"));
+      const helperJs = ts.default.transpileModule(helperOnlySrc, {
+        compilerOptions: { module: ts.default.ModuleKind.ESNext, target: ts.default.ScriptTarget.ES2022 },
+      }).outputText;
+      const helpers = await import(`data:text/javascript;base64,${Buffer.from(helperJs).toString("base64")}`);
+
+      const jobId = helpers.buildFlowBullJobId("run:abc:123", "resume", 2);
+      assert.equal(jobId.includes(":"), false);
+      assert.equal(jobId, "flow_run_abc_123_resume_2");
+      assert.equal(helpers.buildNodeIdempotencyKey("run_1", "loop[0].step1"), "run_1_loop[0].step1");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
