@@ -1,6 +1,6 @@
 {
   "name": "backant-cli",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Official CLI and Model Context Protocol (MCP) server for Backant — Build with Backant. Own your backend.",
   "license": "MIT",
   "mcpName": "io.github.backant-app/backant-cli",
