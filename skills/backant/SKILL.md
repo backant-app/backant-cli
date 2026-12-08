@@ -42,12 +42,13 @@ Backant is a backend platform whose project definitions can be managed as files 
 - The exported backend preserves full standalone runtime parity for every capability the project uses: **Models & Zod CRUD** (with per-request `modelAccess` tenant isolation & immutable ownership), **Application Auth** (JWT + scrypt + RBAC/wildcard policies + TOTP MFA + recovery codes + Google/GitHub OAuth + magic-link/password-reset + Organizations), **Live Query SSE** (`/api/live-query/*`), **Flow DAG** (all 10 node types), **BullMQ + Redis Jobs**, **S3/Cloudflare R2 Storage**, **Services** (Gotenberg PDF, Whisper STT, OpenAI/Groq LLM, Resend/SMTP Email, TTS, Image, CSV, JSON, Audio Alignment), and **Chromium + FFmpeg Canvas Video Render Worker** (`Dockerfile.video-worker` + `docker-compose.yml`).
 - Unused services and dependencies are omitted automatically, existing non-empty output folders are protected unless `--force` is passed, secret values are never written to `.env.example`, and the CLI self-verifies dependency isolation, `npm install`, `tsc`, and generated behavioral smoke tests before reporting success.
 
-## Push only when requested
+## Push & deploy policy
 
-- Confirm the requested target environment before deployment. `--env` selects the environment; it does not select the server.
-- Do not push unless the user asks to deploy or push. Never target production unless the user explicitly requests it.
+- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation.
+- For production environments (`--env prod`), request explicit confirmation by default. However, if the user has explicitly authorized production pushes for the current task or workflow, do not ask again.
+- Never infer the target environment. `--env` selects the environment; it does not select the server.
 - The CLI defaults to Backant Cloud. Check `backant push --help` for the current options before pushing.
-- After an explicitly requested push, report the selected environment and the CLI result.
+- After pushing, report the selected environment and the CLI result.
 
 ## Error Reporting
 

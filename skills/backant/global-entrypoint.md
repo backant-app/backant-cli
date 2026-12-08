@@ -22,8 +22,10 @@ The user has Backant installed on this machine. Use the installed `backant` CLI 
 
 ## Validate, export & deploy safely
 - Always run `backant validate` after changing Backant project files and fix any reported errors before finishing.
+- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation.
+- For production environments (`--env prod`), request explicit confirmation by default. However, if the user has explicitly authorized production pushes for the current task or workflow, do not ask again.
+- Never infer the target environment.
 - When the user wants to self-host or graduate off Backant Cloud ("Build with Backant. Own your backend."), run `backant export --out <dir>` to generate and self-verify a standalone Express + TypeScript + MongoDB + Zod + Docker Compose backend with full Auth, RBAC, Live Query SSE, Flows, Jobs, Storage, and Video Worker parity and zero Backant dependencies.
-- Do not run `backant push` or deploy unless the user explicitly asks to deploy/push, and confirm the target environment (`--env` / `--staging` / cloud) first.
 
 ## Error reporting
 - Backant API 5xx errors and unexpected CLI crashes are automatically reported by the CLI; do not re-report an error that already printed a report code (e.g. `RPT-...`).

@@ -9,4 +9,4 @@ This project-local skill is intentionally small. Before changing Backant definit
 
 When changing models or Flows, also run `backant skill show --ref project-definitions`. For auth/email run `backant skill show --ref auth-and-email`, and for file uploads / built-in Storage run `backant skill show --ref storage`. The CLI output is the current source of truth; do not rely on remembered or invented commands and schemas.
 
-Run `backant validate` after changing project definitions. Fix reported issues and validate again before saying the work is complete. Do not push or deploy unless the user explicitly requests it.
+Run `backant validate` after changing project definitions. Fix reported issues and validate again before saying the work is complete. After successful validation, push directly to the linked environment without additional confirmation. For production environments (`--env prod`), request explicit confirmation by default unless the user has explicitly authorized production pushes for the current task or workflow. Never infer the target environment.
