@@ -301,6 +301,10 @@ ${
     optionalImports.push(`import { createPdfService } from "./lib/pdf.js";`);
     serviceInits.push(`pdf: createPdfService()`);
   }
+  if (arch.services.includes("media")) {
+    optionalImports.push(`import { createMediaService } from "./lib/media.js";`);
+    serviceInits.push(`media: createMediaService(${arch.storage === "s3-r2" ? "assets" : "undefined"})`);
+  }
   if (arch.stt === "whisper-http") {
     optionalImports.push(`import { createSttService } from "./lib/stt.js";`);
     serviceInits.push(`stt: createSttService()`);
@@ -410,9 +414,7 @@ async function main() {
   const mongoUri = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/${snapshot.project.name.replace(/[^a-zA-Z0-9_-]/g, "_")}";
 
   const { client, db } = await connectDatabase(mongoUri);
-  const models = createModels(db);
-  await ensureAllModelIndexes(models);
-
+  const assets = ${arch.storage === "s3-r2" ? "createStorageAdapter()" : "undefined"};
   const services: Record<string, any> = {
     ${serviceInits.join(",\n    ")}
   };
@@ -421,8 +423,21 @@ async function main() {
     if (!svc) throw new Error(\`Service "\${name}" is not configured\`);
     return { name, enabled: true, ...svc };
   };
-  const assets = ${arch.storage === "s3-r2" ? "createStorageAdapter()" : "undefined"};
-  const jobs = ${
+  let jobs: any = undefined;
+  const models: any = createModels(db, {
+    getHookContext: () => ({
+      env: process.env.NODE_ENV || "development",
+      models,
+      assets,
+      services,
+      jobs,
+      secrets: process.env,
+    }),
+    deleteAsset: assets ? (assetId: string) => assets.delete(assetId) : undefined,
+  });
+  await ensureAllModelIndexes(models);
+
+  jobs = ${
     arch.queue === "bullmq-redis"
       ? `createJobsAdapter(process.env.REDIS_URL || "redis://127.0.0.1:6379", (input) => ({
     env: process.env.NODE_ENV || "development",

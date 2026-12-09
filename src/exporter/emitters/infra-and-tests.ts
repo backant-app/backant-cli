@@ -7,6 +7,8 @@ function sampleValueForFieldType(type: string): unknown {
     case "string":
     case "objectId":
       return "sample";
+    case "asset":
+      return "ast_sample";
     case "number":
       return 1;
     case "boolean":
@@ -139,7 +141,7 @@ RUN npm run build
 FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package*.json ./
+${arch.services.includes("media") ? "RUN apk add --no-cache ffmpeg\n" : ""}COPY package*.json ./
 RUN npm install --omit=dev
 COPY --from=builder /app/dist ./dist
 EXPOSE 3000
@@ -166,6 +168,18 @@ CMD ["node", "dist/index.js"]
   }
   if (arch.pdf === "gotenberg") {
     envLines.push("PDF_RENDERER_URL=http://127.0.0.1:3001");
+  }
+  if (arch.services.includes("media")) {
+    envLines.push(
+      "FFMPEG_PATH=ffmpeg",
+      "FFPROBE_PATH=ffprobe",
+      "MEDIA_MAX_CONCURRENCY=2",
+      "MEDIA_MAX_CONCAT_INPUTS=32",
+      "MEDIA_MAX_INPUT_BYTES=104857600",
+      "MEDIA_MAX_TOTAL_INPUT_BYTES=262144000",
+      "MEDIA_MAX_OUTPUT_BYTES=262144000",
+      "MEDIA_TIMEOUT_MS=180000"
+    );
   }
   if (arch.stt === "whisper-http") {
     envLines.push("OPENAI_API_KEY=", "STT_API_URL=https://api.openai.com/v1/audio/transcriptions");
@@ -271,6 +285,7 @@ Exported from Backant Contract v2 to a standalone **Express + TypeScript + Mongo
 - **Queue:** ${arch.queue}
 - **Storage:** ${arch.storage}
 - **PDF Renderer:** ${arch.pdf}
+- **Media Service:** ${arch.services.includes("media") ? "ffmpeg (local OS binary)" : "none"}
 - **STT Service:** ${arch.stt}
 
 ## Run Locally

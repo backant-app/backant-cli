@@ -5,42 +5,48 @@ import path from "path";
  * Model Schema Definition (ModelCanonicalFormat without serverId/env/_id/createdAt/updatedAt)
  * These fields are added during backend import
  */
+export type ModelOnDeleteAction = "cascade" | "setNull" | "restrict";
+
+export interface ModelFieldDefinition {
+  name: string;
+  type:
+    | "string"
+    | "number"
+    | "boolean"
+    | "date"
+    | "object"
+    | "array"
+    | "objectId"
+    | "asset";
+  rules: Array<{
+    type: string;
+    value?: any;
+    errorMessage: string;
+    errorCode: string;
+    errorStatus: number;
+  }>;
+  uniqueConstraint?: {
+    fields: string[];
+    scopeFields?: string[];
+    message?: string;
+    code?: string;
+    status?: number;
+  };
+  default?: any;
+  transformations?: Array<{
+    type: "trim" | "lowercase" | "uppercase";
+    apply: "beforeValidation" | "afterValidation";
+  }>;
+  items?: any;
+  schema?: any;
+  ref?: string;
+  onDelete?: ModelOnDeleteAction;
+  appliesTo?: "all" | "new";
+}
+
 export interface ModelDefinition {
   modelName: string;
-  fields: Array<{
-    name: string;
-    type:
-      | "string"
-      | "number"
-      | "boolean"
-      | "date"
-      | "object"
-      | "array"
-      | "objectId";
-    rules: Array<{
-      type: string;
-      value?: any;
-      errorMessage: string;
-      errorCode: string;
-      errorStatus: number;
-    }>;
-    uniqueConstraint?: {
-      fields: string[];
-      scopeFields?: string[];
-      message?: string;
-      code?: string;
-      status?: number;
-    };
-    default?: any;
-    transformations?: Array<{
-      type: "trim" | "lowercase" | "uppercase";
-      apply: "beforeValidation" | "afterValidation";
-    }>;
-    items?: any;
-    schema?: any;
-    ref?: string;
-    appliesTo?: "all" | "new";
-  }>;
+  fields: ModelFieldDefinition[];
   indexes?: Array<{
     fields: string[];
     unique?: boolean;
@@ -57,7 +63,10 @@ export interface ModelDefinition {
     timestamps?: boolean;
     softDelete?: boolean;
     strict?: boolean;
+    asyncCascade?: boolean;
   };
+  hooksCode?: string;
+  hooksFilePath?: string;
   hooks?: {
     beforeCreate?: string;
     beforeUpdate?: string;
@@ -110,8 +119,16 @@ export function scanModels(projectRoot: string): ModelDefinition[] {
         continue;
       }
 
+      const hooksFilePath = path.join(modelsDir, modelDir, "hooks.ts");
+      const hasHooksFile = fs.existsSync(hooksFilePath);
+      const hooksCode = hasHooksFile ? fs.readFileSync(hooksFilePath, "utf-8") : undefined;
+      const hooksRelativePath = hasHooksFile
+        ? path.relative(projectRoot, hooksFilePath).replace(/\\/g, "/")
+        : undefined;
+
       models.push({
         ...schema,
+        ...(hooksCode !== undefined ? { hooksCode, hooksFilePath: hooksRelativePath } : {}),
         filePath: relativePath,
       });
     } catch (error: any) {

@@ -33,7 +33,9 @@ Use this reference when creating or changing a model, HTTP route, action, job, o
 - `modelName` is required, starts with an uppercase letter, and contains only letters and numbers.
 - The folder name must match `modelName` case-insensitively. For example, `ShortsProject` belongs in `models/shortsproject/` under the current validator.
 - `fields` must be a non-empty array. Each field needs `name`, `type`, and a `rules` array (which can be empty).
-- Supported field types are `string`, `number`, `boolean`, `date`, `object`, `array`, and `objectId`.
+- Supported field types are `string`, `number`, `boolean`, `date`, `object`, `array`, `objectId`, and `asset` (stored as an asset ID string; automatically reference-counted and cleaned up from R2/S3 on hard delete across active and soft-deleted records).
+- Relation fields (`ref: "<TargetModel>"`) support `onDelete: "cascade" | "setNull" | "restrict"` (`setNull` updates scalar/nested/object-array refs to `null` and removes primitive array refs via `$pull`; `restrict` runs synchronously before hooks and queues, returning `409 RESTRICTED_DELETE`).
+- Models also support `options.asyncCascade: true` (BullMQ `cascade-cleanup-queue` with `cascade_jobs` status tracking) and Contract v2 lifecycle hooks in `models/<model-folder>/hooks.ts` (`beforeCreate`, `beforeUpdate`, `beforeDelete`, `afterDelete`, `beforeRestore`, `afterRestore`).
 - Indexes are optional; each index needs a non-empty `fields` array.
 
 ### Models Runtime API (`ctx.models.<Model>`)
@@ -49,8 +51,10 @@ In Route actions (`ctx.models.<Model>`), Flow actions (`ctx.models.<Model>`), an
 - `createMany(items)` → `Promise<{ success: boolean, data?: any[], errors?: Array<{ index, error }> }>`
 - `updateOne(query, update)` → `Promise<{ success: boolean, data?: any, error?: string, validation?: ..., count?: number }>`
 - `updateMany(query, update)` → `Promise<{ success: boolean, error?: string, validation?: ..., count?: number }>`
-- `delete(query)` / `deleteOne(query)` → `Promise<{ success: boolean, error?: string }>`
-- `deleteMany(query)` → `Promise<{ success: boolean, error?: string, count?: number }>`
+- `delete(query, opts?)` / `deleteOne(query, opts?)` → `Promise<{ success: boolean, error?: string, cascadeJobId?: string }>` (`opts`: `{ force?: boolean, asyncCascade?: boolean }`)
+- `deleteMany(query, opts?)` → `Promise<{ success: boolean, error?: string, count?: number, cascadeJobId?: string }>`
+- `restore(query)` / `restoreOne(query)` / `restoreMany(query)` → `Promise<{ success: boolean, error?: string, count?: number, restoredCount?: number }>` (restores soft-deleted parent and `_cascadeDeleteId`-matched children only)
+- `ctx.models.getCascadeStatus(cascadeJobId)` → `Promise<CascadeJobRecord | null>`
 
 Important runtime rules:
 - `updateOne(query, update)` and `updateMany(query, update)` accept a **plain partial object** (e.g. `{ status: "approved" }`) or MongoDB update operators (`{ $set: { status: "approved" } }`).

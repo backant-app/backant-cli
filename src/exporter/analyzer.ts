@@ -149,6 +149,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesJobs = (snapshot.jobs?.length ?? 0) > 0;
   let usesAssets = Boolean((snapshot.assets as any)?.enabled);
   let usesPdf = Boolean(svcCfg.pdf?.enabled);
+  let usesMedia = Boolean(svcCfg.media?.enabled);
   let usesStt = Boolean(svcCfg.stt?.enabled);
   let usesLlm = Boolean(svcCfg.llm?.enabled);
   let usesEmail = Boolean(svcCfg.email?.enabled);
@@ -167,6 +168,10 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     if (/\bctx\.jobs\./.test(entry.code)) usesJobs = true;
     if (/\bctx\.assets\./.test(entry.code)) usesAssets = true;
     if (/\bctx\.services\.pdf\b/.test(entry.code)) usesPdf = true;
+    if (/\bctx\.services\.media\b/.test(entry.code)) {
+      usesMedia = true;
+      usesAssets = true;
+    }
     if (/\bctx\.services\.stt\b/.test(entry.code)) usesStt = true;
     if (/\bctx\.services\.llm\b/.test(entry.code)) usesLlm = true;
     if (/\bctx\.services\.email\b/.test(entry.code)) usesEmail = true;
@@ -192,12 +197,25 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   }
 
   for (const model of snapshot.models || []) {
-    if (model.hooks && Object.keys(model.hooks).length > 0) {
+    if (!model.hooksCode && model.hooks && Object.keys(model.hooks).length > 0) {
       warnings.push({
         code: "MODEL_HOOKS_MANUAL_REVIEW",
         path: model.filePath,
-        message: `Model "${model.modelName}" defines hooks; review generated src/models/${model.modelName}.ts.`,
+        message: `Model "${model.modelName}" defines legacy hooks; migrate to models/${model.modelName}/hooks.ts.`,
       });
+    }
+    if ((model.options as any)?.asyncCascade === true) {
+      usesJobs = true;
+    }
+    const hasAssetField = (fields: any[]): boolean =>
+      (fields || []).some(
+        (f) =>
+          f?.type === "asset" ||
+          (f?.type === "array" && f?.items && hasAssetField([f.items])) ||
+          (f?.type === "object" && Array.isArray(f?.schema) && hasAssetField(f.schema))
+      );
+    if (hasAssetField(model.fields || [])) {
+      usesAssets = true;
     }
   }
 
@@ -234,6 +252,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesJobs,
       usesAssets,
       usesPdf,
+      usesMedia,
       usesStt,
       usesLlm,
       usesEmail,
@@ -268,6 +287,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   if (c.usesAlignment) services.push("alignment");
   if (c.usesVideo) services.push("video");
   if (c.usesPdf) services.push("pdf");
+  if (c.usesMedia) services.push("media");
   if (c.usesStt) services.push("stt");
 
   return {

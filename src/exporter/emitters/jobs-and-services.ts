@@ -2,6 +2,7 @@ import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
 import { toSafeIdentifier } from "./flows.js";
 import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
+import { MEDIA_CONTRACT_TS_SOURCE } from "./media-contract-source.js";
 
 export function emitJobsAndServices(
   snapshot: StudioSnapshot,
@@ -529,6 +530,277 @@ export function createAlignmentService() {
       }
 
       return estimateSyllabicTimings(wordsRaw, input.durationSec, fps);
+    },
+  };
+}
+`,
+    });
+  }
+
+  if (arch.services.includes("media")) {
+    files.push({
+      path: "src/lib/media-contract.ts",
+      content: MEDIA_CONTRACT_TS_SOURCE,
+    });
+    files.push({
+      path: "src/lib/media.ts",
+      content: `import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import {
+  MediaServiceError,
+  buildConcatArgv,
+  buildProbeArgv,
+  buildTranscodeArgv,
+  parseFfprobeOutput,
+  validateMediaOutputSpec,
+  type MediaOutputOptions,
+  type MediaProbeResult,
+} from "./media-contract.js";
+
+export type MediaInput =
+  | { assetId: string }
+  | { buffer: Buffer | Uint8Array | ArrayBuffer; mimeType?: string; filename?: string }
+  | Buffer
+  | Uint8Array;
+
+export interface MediaAssetResult {
+  assetId: string;
+  mimeType: string;
+  size: number;
+  durationSec?: number;
+}
+
+function intFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function appendTail(tail: Buffer, chunk: Buffer | string, maxBytes = 16 * 1024): Buffer {
+  const combined = Buffer.concat([tail, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+  return combined.length <= maxBytes ? combined : combined.subarray(combined.length - maxBytes);
+}
+
+function runLocalProcess(
+  bin: string,
+  argv: string[],
+  options: { timeoutMs: number; signal?: AbortSignal }
+): Promise<{ stdout: string }> {
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      return reject(new MediaServiceError("MEDIA_ABORTED", "Media operation aborted", 499));
+    }
+    const child = spawn(bin, argv, { stdio: ["ignore", "pipe", "pipe"], shell: false });
+    const stdoutChunks: Buffer[] = [];
+    let stderrTail = Buffer.alloc(0);
+    let settled = false;
+    const timer = options.timeoutMs > 0
+      ? setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          try { child.kill("SIGKILL"); } catch {}
+          reject(new MediaServiceError("MEDIA_TIMEOUT", \`\${bin} timed out after \${options.timeoutMs}ms\`, 504));
+        }, options.timeoutMs)
+      : null;
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { child.kill("SIGKILL"); } catch {}
+      reject(new MediaServiceError("MEDIA_ABORTED", "Media operation aborted by caller", 499));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    child.stdout.on("data", (c) => stdoutChunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    child.stderr.on("data", (c) => { stderrTail = appendTail(stderrTail, c); });
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      reject(new MediaServiceError("MEDIA_PROCESSING_FAILED", \`Failed to spawn \${bin}: \${err.message}\`, 500));
+    });
+    child.on("close", (code, sig) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      if (code === 0) {
+        resolve({ stdout: Buffer.concat(stdoutChunks).toString("utf8") });
+      } else {
+        const detail = stderrTail.toString("utf8").trim() || \`exit code \${code ?? sig}\`;
+        reject(new MediaServiceError("MEDIA_PROCESSING_FAILED", \`\${bin} failed: \${detail}\`, 422));
+      }
+    });
+  });
+}
+
+export function createMediaService(assets?: any) {
+  const ffmpegBin = process.env.FFMPEG_PATH || "ffmpeg";
+  const ffprobeBin = process.env.FFPROBE_PATH || "ffprobe";
+  const maxConcurrency = intFromEnv("MEDIA_MAX_CONCURRENCY", 2);
+  const maxConcatInputs = intFromEnv("MEDIA_MAX_CONCAT_INPUTS", 32);
+  const maxInputBytes = intFromEnv("MEDIA_MAX_INPUT_BYTES", 100 * 1024 * 1024);
+  const maxTotalInputBytes = intFromEnv("MEDIA_MAX_TOTAL_INPUT_BYTES", 250 * 1024 * 1024);
+  const maxOutputBytes = intFromEnv("MEDIA_MAX_OUTPUT_BYTES", 250 * 1024 * 1024);
+  const timeoutMs = intFromEnv("MEDIA_TIMEOUT_MS", 180_000);
+
+  let active = 0;
+  const waiters: Array<() => void> = [];
+  const acquire = async () => {
+    if (active < maxConcurrency) {
+      active++;
+      return () => {
+        active = Math.max(0, active - 1);
+        const next = waiters.shift();
+        if (next) next();
+      };
+    }
+    await new Promise<void>((resolve) => waiters.push(resolve));
+    active++;
+    return () => {
+      active = Math.max(0, active - 1);
+      const next = waiters.shift();
+      if (next) next();
+    };
+  };
+
+  const materializeInput = async (raw: MediaInput, workDir: string, idx: number): Promise<{ filePath: string; size: number }> => {
+    const filePath = path.join(workDir, \`in_\${idx}.bin\`);
+    let buf: Buffer;
+    if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
+      buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    } else if (raw && typeof raw === "object" && "buffer" in raw && raw.buffer !== undefined) {
+      buf = Buffer.isBuffer(raw.buffer)
+        ? raw.buffer
+        : raw.buffer instanceof ArrayBuffer
+        ? Buffer.from(raw.buffer)
+        : Buffer.from(raw.buffer as Uint8Array);
+    } else if (raw && typeof raw === "object" && "assetId" in raw && typeof raw.assetId === "string") {
+      if (!assets?.getBuffer) {
+        throw new MediaServiceError("MEDIA_NOT_CONFIGURED", "Storage adapter is required for assetId inputs", 503);
+      }
+      const loaded = await assets.getBuffer(raw.assetId);
+      if (!loaded?.buffer) {
+        throw new MediaServiceError("MEDIA_ASSET_NOT_FOUND", \`Asset "\${raw.assetId}" not found\`, 404);
+      }
+      buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+    } else {
+      throw new MediaServiceError("MEDIA_INVALID_INPUT", "Media input must be { assetId } or Buffer/Uint8Array", 400);
+    }
+
+    if (buf.length > maxInputBytes) {
+      throw new MediaServiceError("MEDIA_LIMIT_EXCEEDED", \`Input (\${buf.length} bytes) exceeds max (\${maxInputBytes})\`, 413);
+    }
+    await fsp.writeFile(filePath, buf);
+    return { filePath, size: buf.length };
+  };
+
+  return {
+    async concat(input: { inputs: MediaInput[]; output: MediaOutputOptions }, signal?: AbortSignal): Promise<MediaAssetResult> {
+      if (!Array.isArray(input?.inputs) || input.inputs.length === 0) {
+        throw new MediaServiceError("MEDIA_INVALID_INPUT", "inputs must be a non-empty array", 400);
+      }
+      if (input.inputs.length > maxConcatInputs) {
+        throw new MediaServiceError("MEDIA_LIMIT_EXCEEDED", \`inputs count exceeds max (\${maxConcatInputs})\`, 413);
+      }
+      const validated = validateMediaOutputSpec(input.output, { requireSampleRate: true, requireChannels: true });
+      const release = await acquire();
+      const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "backant-media-"));
+      try {
+        const inputPaths: string[] = [];
+        let totalBytes = 0;
+        for (let i = 0; i < input.inputs.length; i++) {
+          const m = await materializeInput(input.inputs[i], workDir, i);
+          totalBytes += m.size;
+          if (totalBytes > maxTotalInputBytes) {
+            throw new MediaServiceError("MEDIA_LIMIT_EXCEEDED", \`Total input size exceeds \${maxTotalInputBytes} bytes\`, 413);
+          }
+          inputPaths.push(m.filePath);
+        }
+        const outPath = path.join(workDir, \`out.\${validated.extension}\`);
+        const { argv } = buildConcatArgv(inputPaths, outPath, input.output);
+        await runLocalProcess(ffmpegBin, argv, { timeoutMs, signal });
+        const outBuf = await fsp.readFile(outPath);
+        if (outBuf.length > maxOutputBytes) {
+          throw new MediaServiceError("MEDIA_LIMIT_EXCEEDED", \`Output exceeds \${maxOutputBytes} bytes\`, 413);
+        }
+        let durationSec: number | undefined;
+        try {
+          const probeRes = await runLocalProcess(ffprobeBin, buildProbeArgv(outPath), { timeoutMs: 15_000, signal });
+          durationSec = parseFfprobeOutput(probeRes.stdout, outBuf.length).durationSec;
+        } catch {}
+        if (!assets?.create) {
+          throw new MediaServiceError("MEDIA_NOT_CONFIGURED", "Storage adapter is required to persist media output", 503);
+        }
+        const saved = await assets.create(
+          { buffer: outBuf, mimeType: validated.mimeType.split(";")[0].trim() },
+          { visibility: input.output.visibility || "private", metadata: { filename: input.output.filename || \`concat.\${validated.extension}\` } }
+        );
+        return {
+          assetId: saved.id,
+          mimeType: validated.mimeType,
+          size: outBuf.length,
+          ...(durationSec !== undefined ? { durationSec } : {}),
+        };
+      } finally {
+        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        release();
+      }
+    },
+
+    async transcode(input: { input: MediaInput; output: MediaOutputOptions }, signal?: AbortSignal): Promise<MediaAssetResult> {
+      const validated = validateMediaOutputSpec(input?.output);
+      const release = await acquire();
+      const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "backant-media-"));
+      try {
+        const m = await materializeInput(input.input, workDir, 0);
+        const outPath = path.join(workDir, \`out.\${validated.extension}\`);
+        const { argv } = buildTranscodeArgv(m.filePath, outPath, input.output);
+        await runLocalProcess(ffmpegBin, argv, { timeoutMs, signal });
+        const outBuf = await fsp.readFile(outPath);
+        if (outBuf.length > maxOutputBytes) {
+          throw new MediaServiceError("MEDIA_LIMIT_EXCEEDED", \`Output exceeds \${maxOutputBytes} bytes\`, 413);
+        }
+        let durationSec: number | undefined;
+        try {
+          const probeRes = await runLocalProcess(ffprobeBin, buildProbeArgv(outPath), { timeoutMs: 15_000, signal });
+          durationSec = parseFfprobeOutput(probeRes.stdout, outBuf.length).durationSec;
+        } catch {}
+        if (!assets?.create) {
+          throw new MediaServiceError("MEDIA_NOT_CONFIGURED", "Storage adapter is required to persist media output", 503);
+        }
+        const saved = await assets.create(
+          { buffer: outBuf, mimeType: validated.mimeType.split(";")[0].trim() },
+          { visibility: input.output.visibility || "private", metadata: { filename: input.output.filename || \`transcoded.\${validated.extension}\` } }
+        );
+        return {
+          assetId: saved.id,
+          mimeType: validated.mimeType,
+          size: outBuf.length,
+          ...(durationSec !== undefined ? { durationSec } : {}),
+        };
+      } finally {
+        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        release();
+      }
+    },
+
+    async probe(input: { input: MediaInput }, signal?: AbortSignal): Promise<MediaProbeResult> {
+      const release = await acquire();
+      const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "backant-media-"));
+      try {
+        const m = await materializeInput(input.input, workDir, 0);
+        const res = await runLocalProcess(ffprobeBin, buildProbeArgv(m.filePath), { timeoutMs: Math.min(timeoutMs, 30_000), signal });
+        return parseFfprobeOutput(res.stdout, m.size);
+      } finally {
+        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        release();
+      }
     },
   };
 }

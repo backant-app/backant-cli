@@ -149,6 +149,30 @@ PDF rules:
 - Stable error codes: `PDF_RENDER_NOT_CONFIGURED`, `PDF_RENDER_INVALID_INPUT`, `PDF_RENDER_INPUT_TOO_LARGE`, `PDF_RENDER_OUTPUT_TOO_LARGE`, `PDF_RENDER_BUSY`, `PDF_RENDER_TIMEOUT`, `PDF_RENDER_FAILED`.
 - `ctx.services.pdf.export(...)` is an alias of `render(...)`.
 
+## 4. Built-in Media Service (`ctx.services.media` — FFmpeg Sidecar)
+
+For audio concatenation, codec transcoding (`opus`, `ogg`, `mp3`, `wav`, `aac`, `flac`), and media probing (`ffprobe`), use `ctx.services.media` in Actions, Flow actions, and Jobs:
+
+```ts
+// Concatenate heterogeneous audio inputs and save as compressed Opus asset in R2
+const merged = await ctx.services.media.concat({
+  inputs: [{ assetId: chunk1Id }, { assetId: chunk2Id }],
+  output: { format: "opus", bitrate: "48k", sampleRate: 48000, channels: 1 },
+});
+
+// Transcode an existing R2 asset
+const mp3 = await ctx.services.media.transcode({
+  input: { assetId: merged.assetId },
+  output: { format: "mp3", bitrate: "128k" },
+});
+
+// Probe duration, codec, sampleRate, channels, and optional video metadata
+const meta = await ctx.services.media.probe({ input: { assetId: mp3.assetId } });
+```
+
+- Prefer `{ assetId }` inputs for large files so bytes stream directly between R2 and the isolated `studio-media` sidecar without crossing worker RPC.
+- For merging homogeneous PCM `.wav` chunks (identical sample rate, channels, and bit depth), pure TypeScript in `lib/audio/wav.ts` avoids sidecar overhead.
+
 ## 3. CLI Commands (`backant storage`)
 
 ```bash

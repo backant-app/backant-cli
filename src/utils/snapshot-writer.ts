@@ -201,6 +201,9 @@ export function writeModelsFromSnapshot(
     if (model.hooks) {
       modelJson.hooks = model.hooks;
     }
+    if (typeof model.hooksCode === "string" && model.hooksCode.trim().length > 0) {
+      fs.writeFileSync(path.join(modelDir, "hooks.ts"), model.hooksCode, "utf-8");
+    }
     if (model.metadata) {
       modelJson.metadata = model.metadata;
     }

@@ -11,7 +11,8 @@ interface ModelField {
     | "date"
     | "object"
     | "array"
-    | "objectId";
+    | "objectId"
+    | "asset";
   rules: Array<{
     type: string;
     value?: any;
@@ -41,6 +42,7 @@ function fieldTypeToTS(field: ModelField, indent: string = ""): string {
   switch (type) {
     case "string":
     case "objectId":
+    case "asset":
       return "string";
     case "number":
       return "number";

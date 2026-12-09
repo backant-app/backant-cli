@@ -862,6 +862,7 @@ function validateFieldRecursive(
     "object",
     "array",
     "objectId",
+    "asset",
   ];
   if (!field.type || !validFieldTypes.includes(field.type)) {
     addError(
@@ -1027,6 +1028,13 @@ function validateFieldRecursive(
         "field.default must be a string (ObjectId) when field.type is 'objectId'"
       );
       isValid = false;
+    } else if (fieldType === "asset" && typeof field.default !== "string") {
+      addError(
+        ctx,
+        fieldPath,
+        "field.default must be a string (assetId) when field.type is 'asset'"
+      );
+      isValid = false;
     }
   }
 
@@ -1150,10 +1158,60 @@ function validateFieldRecursive(
     }
   }
 
-  // Validate ref (optional, for objectId)
+  // Validate ref and onDelete
   if (field.ref !== undefined) {
-    if (typeof field.ref !== "string") {
-      addError(ctx, fieldPath, "field.ref must be a string if provided");
+    if (typeof field.ref !== "string" || field.ref.trim().length === 0) {
+      addError(ctx, fieldPath, "field.ref must be a non-empty string if provided");
+      isValid = false;
+    } else if (field.type !== "objectId" && field.type !== "string") {
+      addError(
+        ctx,
+        fieldPath,
+        `field.ref is only supported on 'objectId' or 'string' fields (got '${field.type}')`
+      );
+      isValid = false;
+    }
+  }
+
+  if (field.onDelete !== undefined) {
+    const validOnDelete = ["cascade", "setNull", "restrict"];
+    if (!validOnDelete.includes(field.onDelete)) {
+      addError(
+        ctx,
+        fieldPath,
+        `field.onDelete must be one of: ${validOnDelete.join(", ")}`
+      );
+      isValid = false;
+    } else if (!field.ref) {
+      addError(
+        ctx,
+        fieldPath,
+        "field.onDelete requires field.ref to be specified"
+      );
+      isValid = false;
+    } else if (
+      field.onDelete === "setNull" &&
+      Array.isArray(field.rules) &&
+      field.rules.some((r: any) => r?.type === "required")
+    ) {
+      addError(
+        ctx,
+        fieldPath,
+        "field.onDelete='setNull' cannot be used on a required field"
+      );
+      isValid = false;
+    }
+  }
+
+  // Reject nested array-of-arrays with ref/onDelete (ambiguous positional update)
+  if (field.type === "array" && field.items?.type === "array") {
+    const hasNestedRef = JSON.stringify(field.items).includes('"onDelete"');
+    if (hasNestedRef) {
+      addError(
+        ctx,
+        fieldPath,
+        "onDelete inside nested array-of-arrays is not supported (ambiguous reference path)"
+      );
       isValid = false;
     }
   }
@@ -1598,6 +1656,31 @@ function validateModels(projectRoot: string, ctx: ValidationContext): void {
           addError(ctx, model.filePath, `JSON parse error: ${error.message}`);
         } else {
           addError(ctx, model.filePath, `Failed to read file: ${error.message}`);
+        }
+      }
+    }
+
+    // Validate cross-model ref targets and optional hooks.ts files
+    for (const model of models) {
+      const checkRefs = (fields: any[], prefix = "") => {
+        for (const f of fields || []) {
+          if (f.ref && typeof f.ref === "string" && !modelNames.has(f.ref)) {
+            addError(
+              ctx,
+              model.filePath,
+              `Field "${prefix}${f.name || "items"}" references unknown model "${f.ref}"`
+            );
+          }
+          if (f.type === "array" && f.items) checkRefs([f.items], `${prefix}${f.name}.items.`);
+          if (f.type === "object" && Array.isArray(f.schema)) checkRefs(f.schema, `${prefix}${f.name}.`);
+        }
+      };
+      checkRefs(model.fields);
+
+      if (model.hooksCode !== undefined && model.hooksFilePath) {
+        const violations = inspectActionContractV2(model.hooksCode);
+        for (const v of violations) {
+          addError(ctx, model.hooksFilePath, `[${v.code}] ${v.message}`);
         }
       }
     }
