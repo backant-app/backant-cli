@@ -6,6 +6,8 @@ import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 import { scanFlows } from "../utils/flow-scanner.js";
+import { scanLibFiles, type ScannedLibFile } from "../utils/lib-scanner.js";
+import { computeLibManifestHash } from "@backant-app/sandbox-compiler";
 import {
   calculateDomainHash,
   calculateAlgorithmHash,
@@ -79,11 +81,13 @@ export interface StudioSnapshot {
     flow: any;
     file: { entry: string };
   }>;
+  lib?: ScannedLibFile[];
   hashes?: {
     routes?: string;
     actions?: string;
     jobs?: string;
     models?: string;
+    lib?: string;
     algorithm?: string;
   };
 }
@@ -313,6 +317,8 @@ export function generateSnapshot(projectRoot: string): StudioSnapshot & {
   const assets = scanAssets(projectRoot);
   const modelsRaw = scanModels(projectRoot);
   const flowsRaw = scanFlows(projectRoot);
+  const libFiles = scanLibFiles(projectRoot);
+  const libHash = libFiles.length > 0 ? computeLibManifestHash(libFiles) : undefined;
 
   // Add file.entry to flows
   const flows = flowsRaw.map((f) => ({
@@ -393,11 +399,13 @@ export function generateSnapshot(projectRoot: string): StudioSnapshot & {
     assets: assets || undefined,
     models: models.length > 0 ? canonicalizeModels(models) : undefined,
     flows: flows.length > 0 ? flows : undefined,
+    lib: libFiles.length > 0 ? libFiles : undefined,
     hashes: {
       routes: routesHash,
       ...(actionsHash && { actions: actionsHash }),
       ...(jobsHash && { jobs: jobsHash }),
       ...(modelsHash && { models: modelsHash }),
+      ...(libHash && { lib: libHash }),
       algorithm: algorithmHash,
     },
   };

@@ -1,6 +1,7 @@
 import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
 import { toSafeIdentifier } from "./flows.js";
+import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
 
 export function emitJobsAndServices(
   snapshot: StudioSnapshot,
@@ -12,9 +13,24 @@ export function emitJobsAndServices(
     const sortedJobs = [...(snapshot.jobs || [])].sort((a, b) => a.id.localeCompare(b.id));
 
     for (const job of sortedJobs) {
+      const targetPath = `src/jobs/${job.id}.ts`;
+      const rewritten = hoistAndRewriteLibImports(
+        [
+          {
+            unitId: job.id,
+            sourcePath: job.file?.entry || `jobs/${job.id}/action.ts`,
+            code: job.code,
+          },
+        ],
+        targetPath
+      );
+      const combined =
+        rewritten.hoistedImports.length > 0
+          ? `${rewritten.hoistedImports.join("\n")}\n\n${rewritten.units[0].bodyCode}`
+          : rewritten.units[0].bodyCode;
       files.push({
-        path: `src/jobs/${job.id}.ts`,
-        content: job.code.endsWith("\n") ? job.code : `${job.code}\n`,
+        path: targetPath,
+        content: combined.endsWith("\n") ? combined : `${combined}\n`,
       });
     }
 

@@ -27,6 +27,19 @@ export function compileStandaloneFiles(
     ...emitInfraAndTests(snapshot, analysis, arch),
   ];
 
+  // Emit user-authored shared TypeScript modules (lib/**/*.ts -> src/lib/**/*.ts)
+  const existingPaths = new Set(files.map((f) => f.path));
+  for (const libFile of snapshot.lib || []) {
+    const targetPath = `src/${libFile.path.replace(/^\/+/, "")}`;
+    if (!existingPaths.has(targetPath)) {
+      files.push({
+        path: targetPath,
+        content: libFile.content.endsWith("\n") ? libFile.content : `${libFile.content}\n`,
+      });
+      existingPaths.add(targetPath);
+    }
+  }
+
   // Guarantee strict deterministic ordering
   files.sort((a, b) => a.path.localeCompare(b.path));
   return files;

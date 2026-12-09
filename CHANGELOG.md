@@ -4,6 +4,18 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-08
+
+### Added
+- **Durable At-Least-Once Flow Execution Engine Parity (`backant export` & AI Agent Skills)**:
+  - Standalone `backant export` now emits `src/lib/flow-engine.ts` with 1:1 MongoDB + BullMQ durable Flow parity (`flow_runs`, `flow_node_runs`, transactional `flow_outbox`, `flow-execution-queue` worker, monotonic `fencingToken` leases, retry-stable `ctx.idempotencyKey`, colon-free BullMQ job IDs, reconciler, and `/flows/runs/:runId` status/cancel/resume endpoints).
+  - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/project-definitions.md`) and `README.md` for decoupled `202 Accepted` Flow triggers, wait-excluded `flowDeadlineMs` (`2h`) vs per-node `timeoutMs` (`5m` default), and binary/base64 `ctx.assets.create` payloads.
+
+## [0.7.1] - 2026-12-06
+
+### Added
+- Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/project-definitions.md`) for multi-tenant traffic isolation (`(serverId, ip)` rate-limit buckets, `X-Backant-Limit-Scope`, `Retry-After`) and reserved interactive HTTP/Flow `studio-runner` slots (`RUNNER_MAX_JOB_CHILDREN = 2`).
+
 ## [0.7.0] - 2026-12-06
 
 ### Added
@@ -53,9 +65,128 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Built-in HTML-to-PDF rendering documentation (`ctx.services.pdf.render`) in bundled AI agent skills (`skills/backant/references/storage.md`).
 - Unified Action (`60s` default / `90s` max) and Job (`300s` default / `600s` max) `AbortSignal` deadline documentation and hygiene checks.
 
-## [0.5.x] - Early Access
+## [0.5.20] - 2026-12-05
+
+### Changed
+- **Breaking (`schemaVersion: 2`)**: Introduced Contract v2 symmetric `(ctx)` action/flow/job handler contract, `backant migrate` AST codemod (converting legacy `this.*`, optional-chained `req`, and helper calls), `[MIGRATE-V2-*]` and `[FLOW-DAG-001]` validator diagnostics, and `backant upgrade` breaking-change notices.
+
+## [0.5.19] - 2026-12-05
 
 ### Added
-- OAuth 2.1 + PKCE (`S256`) browser login with macOS Keychain credential storage and multi-account pinning (`.bestudio/targets.json`).
-- Global AI coding agent skill installation (`backant skill sync --global`) for Claude Code, Cursor, Antigravity, and Codex.
-- Bidirectional CLI ↔ Studio sync (`backant push` / `backant pull`), `backant dev` watch mode, Account Vault secrets (`backant secrets`), R2 storage (`backant storage`), and trace-correlated logs (`backant logs`).
+- Documented unified `AbortSignal` Action (`60s`/`90s`) and Job (`300s`/`600s`) deadline budgets, `413` upload limits, and `ctx.jobs.run` background delegation rules in bundled skills.
+- Added automated `npm run check:docs` hygiene gate and cleaned up legacy brand terminology.
+
+## [0.5.18] - 2026-12-05
+
+### Added
+- Documented `backant logs list --trace`, `--errors` (`status >= 500`), and `httpCalls` `errorCode` / `errorCause` diagnostics across CLI help and agent skills.
+
+## [0.5.17] - 2026-12-05
+
+### Added
+- Added `--trace <traceId>` correlation filter to `backant logs list`.
+
+## [0.5.16] - 2026-12-05
+
+### Fixed
+- Clarified authenticated (`auth.storage.*`) vs unauthenticated Action presign storage upload rules in bundled skills and recognized `ctx.assets.getBuffer` / `completeUpload` in `backant validate`.
+
+## [0.5.15] - 2026-12-05
+
+### Added
+- Documented multipart `req.files` uploads, `ctx.assets.getBuffer` / `completeUpload`, and built-in Whisper speech-to-text (`ctx.services.stt.transcribe`) in bundled agent skills.
+
+## [0.5.14] - 2026-12-04
+
+### Added
+- Added `backant use` project/environment target switcher and exposed `activeTarget` / `activeEnv` in `backant overview --json`.
+
+## [0.5.13] - 2026-12-04
+
+### Added
+- Documented runtime Vault secret reading inside Action handlers in bundled agent skills.
+
+## [0.5.12] - 2026-12-04
+
+### Added
+- Added `--alias` support to `backant secrets link`, displayed Vault linkage source in `backant secrets list`, documented Account Vault CLI workflows in `README.md`, and aligned package metadata with the `backant-app` GitHub organization.
+
+## [0.5.11] - 2026-12-04
+
+### Changed
+- Pointed `backant secrets ensure` human-in-the-loop browser deep-links to the focused `/connect/secret` page.
+
+## [0.5.10] - 2026-12-04
+
+### Fixed
+- Fixed Account Vault deep-link URLs to target `app.backant.app` directly and updated skill guidance to forbid URL guessing.
+
+## [0.5.9] - 2026-12-04
+
+### Changed
+- Migrated bundled AI coding agent skill directory to `skills/backant` and added first-class `backant.config.json` project configuration support.
+
+## [0.5.8] - 2026-12-04
+
+### Added
+- Added `backant secrets ensure` and `backant secrets link` commands for Account Vault secret management and updated bundled AI agent skills.
+
+## [0.5.7] - 2026-12-04
+
+### Changed
+- Enabled CLI update availability notices during non-TTY AI coding agent invocations.
+
+## [0.5.6] - 2026-12-04
+
+### Added
+- Documented Models and Actions runtime APIs in bundled skill references and added sandbox import validation to `backant validate`.
+
+## [0.5.5] - 2026-12-03
+
+### Added
+- Registered `--ref storage` in `backant skill show` and wired storage references into global and project skill entrypoints.
+
+## [0.5.4] - 2026-12-03
+
+### Added
+- Added `backant storage` and `backant admin storage` commands for Cloudflare R2 presigned and multipart uploads along with the storage AI skill reference.
+
+## [0.5.3] - 2026-12-03
+
+### Added
+- Added `backant init --template saas`, `--link` remote project linking, `backant dev` file-watch auto-push mode, and SaaS-first onboarding skill guidance.
+
+## [0.5.2] - 2026-12-03
+
+### Added
+- Automatically run `backant skill sync --global` after `backant upgrade` so local AI coding agents stay aligned with the installed CLI version.
+
+## [0.5.1] - 2026-12-03
+
+### Added
+- Automatic 5xx API and fatal CLI crash reporting, manual `backant report` feedback submission, and `backant admin reports` triage commands.
+
+## [0.5.0] - 2026-12-02
+
+### Added
+- Global AI coding agent skill installer (`backant skill sync --global`) for Claude Code, Cursor, Antigravity, and Codex, plus `aiAgents` status reporting in `backant overview` and `backant status`.
+
+## [0.4.0] - 2026-12-02
+
+### Added
+- Unified CLI engine featuring OAuth 2.1 + PKCE (`S256`) browser sign-in, macOS Keychain multi-account credential storage, per-project pinned account locks (`.bestudio/targets.json`), and `backant overview --json` for Backant Desktop.
+
+## [0.3.0] - 2026-12-02
+
+### Added
+- Added `backant whoami`, `backant status`, local web Control Center (`backant ui`), background npm update notifier, `backant upgrade`, and per-target remote links.
+
+## [0.2.0] - 2026-12-02
+
+### Added
+- Added `--staging` target support across CLI commands, customer SES/BYOP email configuration, `applicationAuth` sync in `backant pull`, `backant auth events`, and `backant admin` organization commands.
+
+## [0.1.0] - 2026-11-29
+
+### Added
+- Initial public `backant-cli` package and `backant` executable (`init`, `validate`, `snapshot`, `push`, `pull`, `format`, `logs`, `data`, Application Auth management commands, and bundled AI agent skill templates).

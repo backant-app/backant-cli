@@ -1,6 +1,7 @@
 import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
 import { toSafeIdentifier } from "./flows.js";
+import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
 
 export function emitRuntime(
   snapshot: StudioSnapshot,
@@ -111,15 +112,30 @@ export function createRequestContext(
 `,
   });
 
-  // Preserve original action.ts source verbatim
+  // Preserve original action.ts source verbatim (with AST-rewritten lib/ imports)
   const sortedActions = [...(snapshot.actions || [])].sort((a, b) => a.id.localeCompare(b.id));
   const actionFileMap = new Map<string, string>();
   for (const action of sortedActions) {
     const safeFile = toSafeIdentifier(action.id);
     actionFileMap.set(action.id, safeFile);
+    const targetPath = `src/actions/${safeFile}.ts`;
+    const rewritten = hoistAndRewriteLibImports(
+      [
+        {
+          unitId: action.id,
+          sourcePath: action.file?.entry || `routes/${action.id}/action.ts`,
+          code: action.code,
+        },
+      ],
+      targetPath
+    );
+    const combined =
+      rewritten.hoistedImports.length > 0
+        ? `${rewritten.hoistedImports.join("\n")}\n\n${rewritten.units[0].bodyCode}`
+        : rewritten.units[0].bodyCode;
     files.push({
-      path: `src/actions/${safeFile}.ts`,
-      content: action.code.endsWith("\n") ? action.code : `${action.code}\n`,
+      path: targetPath,
+      content: combined.endsWith("\n") ? combined : `${combined}\n`,
     });
   }
 

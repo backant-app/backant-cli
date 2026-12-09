@@ -6,6 +6,7 @@ import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 import { scanFlows } from "../utils/flow-scanner.js";
+import { scanLibFiles, type ScannedLibFile } from "../utils/lib-scanner.js";
 import { generateLiveModels } from "../utils/live-models-generator.js";
 import {
   calculateDomainHash,
@@ -196,6 +197,7 @@ export interface PushSnapshot {
   }>;
   services?: ServicesConfig;
   assets?: AssetsConfig;
+  lib?: ScannedLibFile[];
   createdAt: string;
 }
 
@@ -474,6 +476,7 @@ export function generatePushSnapshot(
   const jobs = scanJobs(projectRoot);
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
+  const libFiles = scanLibFiles(projectRoot);
   const models = scanModels(projectRoot);
   const flowsRaw = scanFlows(projectRoot);
   const flows = flowsRaw.map((f) => ({
@@ -523,6 +526,7 @@ export function generatePushSnapshot(
         : undefined,
     services: services || undefined,
     assets: assets || undefined,
+    lib: libFiles.length > 0 ? libFiles : undefined,
     createdAt: new Date().toISOString(),
   };
 }
@@ -551,6 +555,7 @@ export async function pushSnapshot(
     actions?: string;
     jobs?: string;
     models?: string;
+    lib?: string;
   },
   env: PushEnv = "dev"
 ): Promise<BackendApiResponse["results"]> {
@@ -620,6 +625,14 @@ export async function pushSnapshot(
   if (snapshot.assets && Object.keys(snapshot.assets).length > 0) {
     pushRequest.domains.assets = {
       snapshot: snapshot.assets,
+    };
+  }
+
+  // Add lib domain (always send if libFiles exist or if previously tracked in lastKnownHashes.lib so deletions sync)
+  if ((snapshot.lib && snapshot.lib.length > 0) || lastKnownHashes.lib) {
+    pushRequest.domains.lib = {
+      snapshot: snapshot.lib || [],
+      ...(lastKnownHashes.lib && { lastKnownHash: lastKnownHashes.lib }),
     };
   }
 

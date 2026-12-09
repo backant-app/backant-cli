@@ -47,11 +47,12 @@
     "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
   },
   "dependencies": {
+    "@backant-app/sandbox-compiler": "file:vendor/backant-app-sandbox-compiler-0.1.0.tgz",
     "commander": "^12.0.0"
   },
   "devDependencies": {
-    "typescript": "^5.4.0",
+    "@types/node": "^20.0.0",
     "ts-node": "^10.9.2",
-    "@types/node": "^20.0.0"
+    "typescript": "^5.4.0"
   }
 }

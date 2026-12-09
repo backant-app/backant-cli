@@ -10,6 +10,12 @@ import {
   resolveProjectConfigPath,
 } from "../utils/project-config.js";
 import { scanFlowsDetailed } from "../utils/flow-scanner.js";
+import { scanLibFilesMap } from "../utils/lib-scanner.js";
+import {
+  compileSandboxUnit,
+  validateSandboxUnitGraph,
+  type SandboxUnitKind,
+} from "@backant-app/sandbox-compiler";
 import { isCanonical } from "../utils/format-utils.js";
 import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
 import {
@@ -69,9 +75,14 @@ interface ValidationContext {
   errors: ValidationIssue[];
   warnings: ValidationIssue[];
   stats: ValidationStats;
+  projectRoot: string;
+  libFiles: Record<string, string>;
 }
 
-function createValidationContext(): ValidationContext {
+function createValidationContext(
+  projectRoot: string = "",
+  libFiles: Record<string, string> = {}
+): ValidationContext {
   return {
     errors: [],
     warnings: [],
@@ -82,6 +93,8 @@ function createValidationContext(): ValidationContext {
       models: 0,
       flows: 0,
     },
+    projectRoot,
+    libFiles,
   };
 }
 
@@ -308,13 +321,21 @@ function validateActionFile(
     return false;
   }
 
-  const forbidden = findSandboxForbiddenPattern(content);
-  if (forbidden) {
-    addError(
-      ctx,
-      actionPath,
-      `action file contains forbidden sandbox pattern: ${forbidden}`
-    );
+  const relEntryPath = ctx.projectRoot
+    ? path.relative(ctx.projectRoot, fullPath).replace(/\\/g, "/")
+    : fullPath.replace(/\\/g, "/");
+  const graphCheck = validateSandboxUnitGraph({
+    entryPath: relEntryPath,
+    entryCode: content,
+    libFiles: ctx.libFiles,
+    wrapBareExpression: true,
+  });
+  if (!graphCheck.ok) {
+    const msg =
+      graphCheck.errorCode === "EXTERNAL_IMPORT_FORBIDDEN"
+        ? `action file contains forbidden sandbox pattern: import (${graphCheck.error})`
+        : graphCheck.error || "action file failed sandbox dependency validation";
+    addError(ctx, actionPath, msg);
     return false;
   }
 
@@ -1851,13 +1872,19 @@ function validateFlowActionCode(
 
   const trimmed = code.trim();
 
-  const forbidden = findSandboxForbiddenPattern(trimmed);
-  if (forbidden) {
-    addError(
-      ctx,
-      nodeLabel,
-      `action code contains forbidden pattern: ${forbidden}`
-    );
+  const flowFileRel = nodeLabel.split(" ")[0] || "flows/flow/flow.json";
+  const graphCheck = validateSandboxUnitGraph({
+    entryPath: flowFileRel,
+    entryCode: trimmed,
+    libFiles: ctx.libFiles,
+    wrapBareExpression: true,
+  });
+  if (!graphCheck.ok) {
+    const rawErr = graphCheck.error || "action code failed sandbox dependency validation";
+    const msg = rawErr.includes("contains forbidden sandbox pattern:")
+      ? rawErr.replace("contains forbidden sandbox pattern:", "contains forbidden pattern:")
+      : rawErr;
+    addError(ctx, nodeLabel, msg);
     return false;
   }
 
@@ -2371,7 +2398,8 @@ export function validateProject(
   projectRoot: string = process.cwd(),
   options?: ValidateOptions
 ): ValidationResult {
-  const ctx = createValidationContext();
+  const libFiles = scanLibFilesMap(projectRoot);
+  const ctx = createValidationContext(projectRoot, libFiles);
   const configPath = resolveProjectConfigPath(projectRoot);
 
   // 1. Validate config
@@ -2432,15 +2460,100 @@ export function validateProject(
 
 export const validateCommand = new Command("validate")
   .description("Validate Backant project structure and Contract v2 definitions")
-  .action(() => {
+  .action(async () => {
     const projectRoot = process.cwd();
     console.log("🔍 Validating Backant project...\n");
     const result = validateProject(projectRoot);
+    if (result.valid) {
+      await runBundleParityChecks(projectRoot, result);
+    }
     for (const info of getProjectSkillVersionInfo(projectRoot)) {
       console.log(`ℹ ${info}`);
     }
     printResults(projectRoot, result);
   });
+
+async function runBundleParityChecks(
+  projectRoot: string,
+  result: ValidationResult
+): Promise<void> {
+  const libFiles = scanLibFilesMap(projectRoot);
+  const units: Array<{ entryPath: string; entryCode: string; unitKind: SandboxUnitKind }> = [];
+
+  const routesDir = path.join(projectRoot, "routes");
+  if (fs.existsSync(routesDir)) {
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name === "action.ts") {
+          units.push({
+            entryPath: path.relative(projectRoot, full).replace(/\\/g, "/"),
+            entryCode: fs.readFileSync(full, "utf8"),
+            unitKind: "route",
+          });
+        }
+      }
+    };
+    walk(routesDir);
+  }
+
+  for (const job of scanJobs(projectRoot)) {
+    units.push({
+      entryPath: job.filePath.replace(/\\/g, "/"),
+      entryCode: job.code,
+      unitKind: "job",
+    });
+  }
+
+  const flowRes = scanFlowsDetailed(projectRoot);
+  const collectFlowNodes = (flowPath: string, nodesObj: Record<string, any> | undefined) => {
+    if (!nodesObj || typeof nodesObj !== "object") return;
+    for (const n of Object.values(nodesObj)) {
+      if (!n || typeof n !== "object") continue;
+      if (n.type === "action" && typeof n.code === "string") {
+        units.push({
+          entryPath: flowPath,
+          entryCode: n.code,
+          unitKind: "flow",
+        });
+      }
+      if (n.body?.nodes) collectFlowNodes(flowPath, n.body.nodes);
+      if (n.subgraph?.nodes) collectFlowNodes(flowPath, n.subgraph.nodes);
+      if (Array.isArray(n.branches)) {
+        for (const b of n.branches) if (b?.nodes) collectFlowNodes(flowPath, b.nodes);
+      }
+      if (n.cases && typeof n.cases === "object") {
+        for (const c of Object.values(n.cases)) {
+          if ((c as any)?.nodes) collectFlowNodes(flowPath, (c as any).nodes);
+        }
+      }
+    }
+  };
+  for (const f of flowRes.flows) {
+    collectFlowNodes(f.filePath.replace(/\\/g, "/"), f.flow?.nodes);
+  }
+
+  for (const u of units) {
+    const compiled = await compileSandboxUnit({
+      entryPath: u.entryPath,
+      entryCode: u.entryCode,
+      libFiles,
+      unitKind: u.unitKind,
+      wrapBareExpression: true,
+    });
+    if (!compiled.success) {
+      result.errors.push({
+        path: u.entryPath,
+        message: compiled.error || "Sandbox bundle failed",
+      });
+      result.valid = false;
+    }
+    for (const w of compiled.warnings) {
+      result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+    }
+  }
+}
 
 function printResults(projectRoot: string, result: ValidationResult) {
   const { warnings, errors, stats } = result;

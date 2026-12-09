@@ -175,14 +175,14 @@ export async function pullCommand(
   }
 
   // 3. Determine domains to pull
-  const allDomains = ["routes", "actions", "jobs", "models", "flows", "applicationAuth"];
+  const allDomains = ["routes", "actions", "jobs", "models", "flows", "lib", "applicationAuth"];
   const domainsToPull: string[] = domain ? [domain] : allDomains;
 
   // 4. Validate domain(s)
   for (const dom of domainsToPull) {
     if (!allDomains.includes(dom)) {
       console.error(
-        "✖ Domain must be one of: routes, actions, jobs, models, flows, applicationAuth"
+        "✖ Domain must be one of: routes, actions, jobs, models, flows, lib, applicationAuth"
       );
       process.exit(1);
     }
@@ -258,10 +258,10 @@ export async function pullCommand(
 
       console.log(`✔ Pulled ${dom} domain`);
     } catch (error: any) {
-      // Allow graceful skip of "flows" on older backends that return 400 when pulling all domains
-      if (!domain && dom === "flows" && error.status === 400) {
+      // Allow graceful skip of "flows" or "lib" on older backends that return 400 when pulling all domains
+      if (!domain && (dom === "flows" || dom === "lib") && error.status === 400) {
         console.warn(
-          `⚠ Skipping flows domain pull (backend does not support pulling flows)`
+          `⚠ Skipping ${dom} domain pull (backend does not support pulling ${dom})`
         );
         continue;
       }

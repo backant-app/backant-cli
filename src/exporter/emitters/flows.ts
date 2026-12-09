@@ -1,5 +1,6 @@
 import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { GeneratedFile } from "../types.js";
+import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
 
 export function toSafeIdentifier(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -1109,7 +1110,7 @@ ${pad}}\n`;
 
 function collectActionsRecursive(
   nodes: Record<string, any> | undefined,
-  actionDecls: string[],
+  actionUnits: Array<{ key: string; fnName: string; code: string }>,
   actionFnMap: Map<string, string>
 ): void {
   if (!nodes) return;
@@ -1120,23 +1121,23 @@ function collectActionsRecursive(
       if (!actionFnMap.has(key)) {
         const fnName = `nodeAction_${toSafeIdentifier(key)}`;
         actionFnMap.set(key, fnName);
-        actionDecls.push(`const ${fnName} = ${stripExportDefault(node.code)};`);
+        actionUnits.push({ key, fnName, code: node.code });
       }
     }
     if (node.body?.nodes) {
-      collectActionsRecursive(node.body.nodes, actionDecls, actionFnMap);
+      collectActionsRecursive(node.body.nodes, actionUnits, actionFnMap);
     }
     if (node.subgraph?.nodes) {
-      collectActionsRecursive(node.subgraph.nodes, actionDecls, actionFnMap);
+      collectActionsRecursive(node.subgraph.nodes, actionUnits, actionFnMap);
     }
     if (Array.isArray(node.branches)) {
       for (const b of node.branches) {
-        if (b?.nodes) collectActionsRecursive(b.nodes, actionDecls, actionFnMap);
+        if (b?.nodes) collectActionsRecursive(b.nodes, actionUnits, actionFnMap);
       }
     } else if (node.branches && typeof node.branches === "object") {
       for (const k of Object.keys(node.branches).sort()) {
         const b = node.branches[k];
-        if (b?.nodes) collectActionsRecursive(b.nodes, actionDecls, actionFnMap);
+        if (b?.nodes) collectActionsRecursive(b.nodes, actionUnits, actionFnMap);
       }
     }
   }
@@ -1152,9 +1153,28 @@ export function emitFlows(
   const files: GeneratedFile[] = [emitDurableFlowEngineFile()];
 
   for (const flowDef of sorted) {
-    const actionDecls: string[] = [];
+    const actionUnits: Array<{ key: string; fnName: string; code: string }> = [];
     const actionFnMap = new Map<string, string>();
-    collectActionsRecursive(flowDef.flow?.nodes, actionDecls, actionFnMap);
+    collectActionsRecursive(flowDef.flow?.nodes, actionUnits, actionFnMap);
+
+    const targetFlowPath = `src/flows/${flowDef.id}.ts`;
+    const flowSourcePath = flowDef.file?.entry || `flows/${flowDef.id}/flow.json`;
+    const hoisted = hoistAndRewriteLibImports(
+      actionUnits.map((u) => ({
+        unitId: u.key,
+        sourcePath: flowSourcePath,
+        code: u.code,
+      })),
+      targetFlowPath
+    );
+    const actionDecls = hoisted.units.map((u, idx) => {
+      const fnName = actionUnits[idx].fnName;
+      return `const ${fnName} = ${stripExportDefault(u.bodyCode)};`;
+    });
+    const hoistedLibImports =
+      hoisted.hoistedImports.length > 0
+        ? `${hoisted.hoistedImports.join("\n")}\n`
+        : "";
 
     const body = emitSubgraphStatements(
       flowDef.flow.entry,
@@ -1182,7 +1202,7 @@ export function emitFlows(
       : "";
 
     const safeId = toSafeIdentifier(flowDef.id);
-    const content = `${jexlImport}import type { BackantContext } from "../lib/context.js";
+    const content = `${jexlImport}${hoistedLibImports}import type { BackantContext } from "../lib/context.js";
 import {
   DurableWaitSignal,
   FencingMismatchError,

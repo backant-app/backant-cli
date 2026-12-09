@@ -286,6 +286,30 @@ export function writeApplicationAuthFromPull(
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf-8");
 }
 
+export function writeLibFromSnapshot(
+  snapshot: any,
+  projectRoot: string
+): void {
+  if (!Array.isArray(snapshot.lib)) {
+    return;
+  }
+  for (const libItem of snapshot.lib) {
+    if (!libItem || typeof libItem.path !== "string" || typeof libItem.content !== "string") {
+      continue;
+    }
+    const targetPath = resolveSafeWorkspacePath(projectRoot, libItem.path);
+    if (!targetPath) {
+      console.warn(`⚠ Lib file ${libItem.path} has unsafe path, skipping.`);
+      continue;
+    }
+    const dir = path.dirname(targetPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(targetPath, libItem.content, "utf-8");
+  }
+}
+
 export function writeSnapshotToWorkspace(
   snapshot: any,
   projectRoot: string,
@@ -309,6 +333,9 @@ export function writeSnapshotToWorkspace(
       break;
     case "flows":
       writeFlowsFromSnapshot(snapshot, projectRoot);
+      break;
+    case "lib":
+      writeLibFromSnapshot(snapshot, projectRoot);
       break;
     default:
       throw new Error(`Unknown domain: ${domain}`);
