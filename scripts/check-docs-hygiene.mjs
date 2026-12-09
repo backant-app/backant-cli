@@ -48,7 +48,17 @@ const FORBIDDEN_PATTERNS = [
   {
     name: "retired-30s-fetch-timeout",
     regex: /\b30s\s+default\b|30000ms\s+default/i,
-    hint: "The hardcoded 30s fetch timeout was removed; document unified Action (60s/90s) and Job (300s/600s) AbortSignal deadlines.",
+    hint: "The hardcoded 30s fetch timeout was removed; document unified Action/Job/Flow AbortSignal deadlines with dynamic headersTimeoutMs.",
+  },
+  {
+    name: "retired-25mb-egress-cap",
+    regex: /(?:fetch\(\)|egress|wire\s+and\s+decompressed|stream-capped)[^.\n]*\b25\s*MB\b|\b25\s*MB\b[^.\n]*(?:max\s+response|wire\s+and\s+decompressed|Egress\s+Guard)/i,
+    hint: "Outbound fetch()/egress default cap is 256 MB (configurable via EGRESS_MAX_*), not 25 MB.",
+  },
+  {
+    name: "retired-arbitrary-platform-ceilings",
+    regex: /\b200\s+DB\s+ops\b|\b30\s+outbound\s+HTTP\b|\b10\s+job\s+enqueues\b|\blimit\s*<=\s*500\b|\bcreateMany\b[^.\n]*<=\s*100\b|\b60s\/90s\b|(?<!no\s+arbitrary\s+)300s\/600s/i,
+    hint: "Arbitrary execution/query/timeout ceilings (200 DB, 30 HTTP, 10 jobs, find<=500, createMany<=100, 60s/90s, 300s/600s) were removed under the Platform Resource Freedom Invariant.",
   },
   {
     name: "retired-contract-v1-action",
