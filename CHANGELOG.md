@@ -4,6 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-12-12
+
+### Added
+- **Automatic Project-Local Skill Sync (`backant upgrade` & Project Commands)**:
+  - `backant upgrade` and project-scoped CLI commands now automatically update unmodified Backant-managed project skills (`.agents/skills/backant`, `.claude/skills/backant`) when their installed version differs from the running CLI version, while preserving user-modified files and skipping `--json`, `mcp`, `skill`, `init`, and `validate`.
+
 ## [0.7.3] - 2026-12-12
 
 ### Added

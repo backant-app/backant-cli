@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getCliVersion } from "../src/utils/package-info.js";
 import {
+  autoSyncOutdatedProjectSkills,
   getGlobalSkillStatus,
   getProjectSkillVersionInfo,
   installGlobalSkills,
@@ -201,5 +202,46 @@ describe("backant skill commands", () => {
     // Unmodified managed legacy skill should be removed; user-modified legacy skill should be preserved
     assert.equal(fs.existsSync(legacyClaudeDir), false);
     assert.equal(fs.existsSync(path.join(legacyCursorDir, "SKILL.md")), true);
+  });
+
+  it("auto-syncs unmodified outdated project skills from project root or subdirectory without overwriting user edits", () => {
+    const emptyDir = makeTemp();
+    assert.equal(autoSyncOutdatedProjectSkills(emptyDir), null);
+
+    const project = makeTemp();
+    fs.writeFileSync(path.join(project, "backant.config.json"), JSON.stringify({
+      name: "auto-sync-test",
+      version: "0.1.0",
+      schemaVersion: 2,
+    }));
+    // No skills installed yet -> should not create skills unexpectedly
+    assert.equal(autoSyncOutdatedProjectSkills(project), null);
+
+    installProjectSkills(project);
+    // Already up-to-date -> null
+    assert.equal(autoSyncOutdatedProjectSkills(project), null);
+
+    // Simulate older CLI version with valid integrity hash on .agents/skills, and user-modified .claude/skills
+    const agentsSkill = path.join(project, ".agents/skills/backant/SKILL.md");
+    const claudeSkill = path.join(project, ".claude/skills/backant/SKILL.md");
+    fs.writeFileSync(
+      agentsSkill,
+      fs.readFileSync(agentsSkill, "utf8").replace(`version: ${getCliVersion()}`, "version: 0.7.2")
+    );
+    fs.appendFileSync(claudeSkill, "\n# custom team note\n");
+
+    const nestedDir = path.join(project, "routes", "hello");
+    fs.mkdirSync(nestedDir, { recursive: true });
+    const synced = autoSyncOutdatedProjectSkills(nestedDir);
+    assert.ok(synced);
+    assert.equal(synced.projectRoot, path.resolve(project));
+    assert.deepEqual(synced.fromVersions, ["0.7.2"]);
+    assert.equal(synced.toVersion, getCliVersion());
+    assert.equal(synced.result.updated.includes(".agents/skills/backant/SKILL.md"), true);
+    assert.equal(fs.readFileSync(agentsSkill, "utf8").includes(`version: ${getCliVersion()}`), true);
+    assert.equal(fs.readFileSync(claudeSkill, "utf8").includes("# custom team note"), true);
+
+    // Running again after sync is a no-op
+    assert.equal(autoSyncOutdatedProjectSkills(nestedDir), null);
   });
 });

@@ -39,6 +39,7 @@ import {
   type ConnectionTarget,
 } from "./utils/connection.js";
 import { reportCliCrash } from "./utils/error-reporter.js";
+import { autoSyncOutdatedProjectSkills } from "./utils/skill-installer.js";
 
 const cliVersion = getCliVersion();
 initUpdateNotifier(cliVersion);
@@ -153,6 +154,34 @@ program.addCommand(storageCommand);
 program.addCommand(migrateCommand);
 program.addCommand(mcpCommand);
 program.addCommand(exportCommand);
+
+const SKIP_AUTO_SKILL_SYNC_COMMANDS = new Set([
+  "mcp",
+  "skill",
+  "upgrade",
+  "init",
+  "validate",
+]);
+
+program.hook("preAction", (_thisCommand, actionCommand) => {
+  if (
+    process.env.BACKANT_NO_AUTO_SKILL_SYNC === "1" ||
+    process.argv.includes("--json") ||
+    SKIP_AUTO_SKILL_SYNC_COMMANDS.has(actionCommand.name())
+  ) {
+    return;
+  }
+  try {
+    const synced = autoSyncOutdatedProjectSkills(process.cwd());
+    if (synced) {
+      process.stderr.write(
+        `ℹ Synced project Backant skills (${synced.fromVersions.join(", ")} → ${synced.toVersion}).\n`
+      );
+    }
+  } catch {
+    // Auto-sync must never block CLI command execution.
+  }
+});
 
 await program.parseAsync(process.argv).catch((error) => {
   if (error && typeof error === "object" && "exitCode" in error) {

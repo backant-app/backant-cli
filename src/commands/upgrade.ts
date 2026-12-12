@@ -8,6 +8,7 @@ import {
   writeUpdateCache,
 } from "../utils/update-notifier.js";
 import { getApplicableBreakingChanges } from "../utils/contract-v2.js";
+import { autoSyncOutdatedProjectSkills } from "../utils/skill-installer.js";
 
 function printBreakingChangeNotices(fromVersion: string, toVersion: string): void {
   const notices = getApplicableBreakingChanges(fromVersion, toVersion);
@@ -43,6 +44,16 @@ export function syncGlobalSkillsAfterUpgrade(
       "⚠ CLI upgraded, but global skill sync did not complete. Run `backant skill sync --global` manually.",
     );
     return false;
+  }
+  try {
+    const projectSync = autoSyncOutdatedProjectSkills(process.cwd());
+    if (projectSync) {
+      console.log(
+        `✔ Updated project Backant skills in ${projectSync.projectRoot} (${projectSync.fromVersions.join(", ")} → ${projectSync.toVersion}).`,
+      );
+    }
+  } catch {
+    // Project skill auto-sync is best-effort during global upgrade.
   }
   return true;
 }

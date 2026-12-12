@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import { getCliVersion } from "./package-info.js";
+import { hasProjectConfig } from "./project-config.js";
 
 const SKILL_NAME = "backant";
 const LEGACY_SKILL_NAME = "bestudio";
@@ -345,4 +346,84 @@ export function getProjectSkillVersionInfo(projectDirectory: string): string[] {
   return [...installedVersions].map((version) =>
     `Local skill version (${version}) differs from CLI (${currentVersion}). Run 'backant skill sync' to update.`
   );
+}
+
+export interface AutoSyncProjectSkillsResult {
+  projectRoot: string;
+  fromVersions: string[];
+  toVersion: string;
+  result: SkillSyncResult;
+}
+
+/**
+ * Walks up from `startDirectory` to locate the nearest Backant project root
+ * (`backant.config.json` or `bestudio.config.json`), or returns `null`.
+ */
+export function findBackantProjectRoot(startDirectory: string = process.cwd()): string | null {
+  let directory = path.resolve(startDirectory);
+  while (true) {
+    if (hasProjectConfig(directory)) {
+      return directory;
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) {
+      return null;
+    }
+    directory = parent;
+  }
+}
+
+/**
+ * Automatically updates unmodified Backant-managed project skills when the
+ * installed local skill version differs from the running CLI version.
+ * Never overwrites user-modified skill files or creates skills in projects
+ * that have no managed Backant skill files installed.
+ */
+export function autoSyncOutdatedProjectSkills(
+  startDirectory: string = process.cwd()
+): AutoSyncProjectSkillsResult | null {
+  const projectRoot = findBackantProjectRoot(startDirectory);
+  if (!projectRoot || !fs.existsSync(entrypointPath)) {
+    return null;
+  }
+
+  const currentVersion = getCliVersion();
+  const outdatedVersions = new Set<string>();
+
+  for (const skillRoot of [[".agents", "skills"], [".claude", "skills"]]) {
+    for (const skillName of [SKILL_NAME, LEGACY_SKILL_NAME]) {
+      const skillPath = path.join(projectRoot, ...skillRoot, skillName, "SKILL.md");
+      const stat = readStat(skillPath);
+      if (!stat?.isFile() || stat.isSymbolicLink()) continue;
+
+      const contents = fs.readFileSync(skillPath, "utf8");
+      const match = markerPattern.exec(contents);
+      if (!match) continue;
+
+      const body = contents.slice(match[0].length);
+      if (sha256(`${match[1]}${body}`) !== match[3]) {
+        continue;
+      }
+      if (skillName === SKILL_NAME && match[2] === currentVersion) {
+        continue;
+      }
+      outdatedVersions.add(match[2]);
+    }
+  }
+
+  if (outdatedVersions.size === 0) {
+    return null;
+  }
+
+  const result = installProjectSkills(projectRoot);
+  if (result.updated.length === 0 && result.created.length === 0) {
+    return null;
+  }
+
+  return {
+    projectRoot,
+    fromVersions: [...outdatedVersions],
+    toVersion: currentVersion,
+    result,
+  };
 }
