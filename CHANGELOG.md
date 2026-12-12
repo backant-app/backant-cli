@@ -4,9 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.2] - 2026-12-08
+## [0.7.2] - 2026-12-12
 
 ### Added
+- **End-to-End HTTP Streaming (`Response` / `ReadableStream` / SSE) Parity (`backant export` & AI Agent Skills)**:
+  - `backant export` now supports Web-standard `Response` and `ReadableStream` returns in exported Express route handlers (`Readable.fromWeb`, `X-Accel-Buffering: no`, SSE `: ok\n\n` flush, and client-disconnect `ctx.signal` abort).
+  - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/project-definitions.md`) to document HTTP Route streaming and real-time `fetch().body` streaming.
 - **Durable At-Least-Once Flow Execution Engine Parity (`backant export` & AI Agent Skills)**:
   - Standalone `backant export` now emits `src/lib/flow-engine.ts` with 1:1 MongoDB + BullMQ durable Flow parity (`flow_runs`, `flow_node_runs`, transactional `flow_outbox`, `flow-execution-queue` worker, monotonic `fencingToken` leases, retry-stable `ctx.idempotencyKey`, colon-free BullMQ job IDs, reconciler, and `/flows/runs/:runId` status/cancel/resume endpoints).
   - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/project-definitions.md`) and `README.md` for decoupled `202 Accepted` Flow triggers, wait-excluded `flowDeadlineMs` (`2h`) vs per-node `timeoutMs` (`5m` default), and binary/base64 `ctx.assets.create` payloads.
