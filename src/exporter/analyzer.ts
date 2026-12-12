@@ -155,6 +155,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesEmail = Boolean(svcCfg.email?.enabled);
   let usesTts = Boolean(svcCfg.tts?.enabled);
   let usesImage = Boolean(svcCfg.image?.enabled);
+  let usesImageTransform = false;
   let usesCsv = Boolean(svcCfg.csv?.enabled);
   let usesJson = Boolean(svcCfg.json?.enabled);
   let usesAlignment = Boolean(svcCfg.alignment?.enabled);
@@ -176,7 +177,14 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     if (/\bctx\.services\.llm\b/.test(entry.code)) usesLlm = true;
     if (/\bctx\.services\.email\b/.test(entry.code)) usesEmail = true;
     if (/\bctx\.services\.tts\b/.test(entry.code)) usesTts = true;
-    if (/\bctx\.services\.image\b/.test(entry.code)) usesImage = true;
+    if (/\bctx\.services\.image\.generate\b/.test(entry.code)) usesImage = true;
+    if (/\bctx\.services\.image\.(transform|probe)\b/.test(entry.code)) {
+      usesImageTransform = true;
+      usesAssets = true;
+    }
+    if (/\bctx\.services\.pdf\b/.test(entry.code) && /\b(saveAsAsset|files)\s*:/.test(entry.code)) {
+      usesAssets = true;
+    }
     if (/\bctx\.services\.csv\b/.test(entry.code)) usesCsv = true;
     if (/\bctx\.services\.json\b/.test(entry.code)) usesJson = true;
     if (/\bctx\.services\.alignment\b/.test(entry.code)) usesAlignment = true;
@@ -258,6 +266,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesEmail,
       usesTts,
       usesImage,
+      usesImageTransform,
       usesCsv,
       usesJson,
       usesAlignment,
@@ -282,6 +291,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   if (c.usesEmail) services.push("email");
   if (c.usesTts) services.push("tts");
   if (c.usesImage) services.push("image");
+  if (c.usesImageTransform) services.push("image-transform");
   if (c.usesCsv) services.push("csv");
   if (c.usesJson) services.push("json");
   if (c.usesAlignment) services.push("alignment");

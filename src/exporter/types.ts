@@ -14,6 +14,7 @@ export interface ProjectCapabilities {
   usesEmail: boolean;
   usesTts: boolean;
   usesImage: boolean;
+  usesImageTransform: boolean;
   usesCsv: boolean;
   usesJson: boolean;
   usesAlignment: boolean;

@@ -207,21 +207,50 @@ export function createStorageAdapter() {
   if (arch.pdf === "gotenberg") {
     files.push({
       path: "src/lib/pdf.ts",
-      content: `export function createPdfService() {
+      content: `export function createPdfService(assets?: {
+  getBuffer?: (assetId: string) => Promise<{ buffer: Buffer; mimeType?: string }>;
+  create?: (opts: { buffer: Buffer; filename: string; mimeType?: string }) => Promise<{ id: string; size?: number }>;
+}) {
   const baseUrl = (process.env.PDF_RENDERER_URL || "http://gotenberg:3000").replace(/\\/$/, "");
+  const bodyLimit = 12 * 1024 * 1024;
 
-  const render = async (opts: { html: string; format?: string }) => {
+  const render = async (opts: {
+    html: string;
+    format?: string;
+    headerHtml?: string;
+    footerHtml?: string;
+    files?: Array<{ assetId: string; filename: string }>;
+    saveAsAsset?: boolean | { filename?: string; metadata?: Record<string, unknown> };
+  }) => {
     const form = new FormData();
     form.append("files", new Blob([opts.html], { type: "text/html" }), "index.html");
-    const res = await fetch(\`\${baseUrl}/forms/chromium/convert/html\`, {
-      method: "POST",
-      body: form,
-    });
-    if (!res.ok) {
-      throw new Error(\`Gotenberg PDF render failed (HTTP \${res.status})\`);
+    if (opts.headerHtml) form.append("files", new Blob([opts.headerHtml], { type: "text/html" }), "header.html");
+    if (opts.footerHtml) form.append("files", new Blob([opts.footerHtml], { type: "text/html" }), "footer.html");
+    let total = Buffer.byteLength(opts.html) + Buffer.byteLength(opts.headerHtml || "") + Buffer.byteLength(opts.footerHtml || "");
+    for (const file of opts.files || []) {
+      if (!assets?.getBuffer) throw new Error("Storage is required for pdf.render files");
+      const loaded = await assets.getBuffer(file.assetId);
+      const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+      total += buf.length;
+      if (total > bodyLimit) {
+        throw new Error("PDF_RENDER_INPUT_TOO_LARGE: multipart body exceeds the 12 MB Gotenberg limit");
+      }
+      form.append("files", new Blob([buf], { type: loaded.mimeType || "application/octet-stream" }), file.filename);
     }
+    const res = await fetch(\`\${baseUrl}/forms/chromium/convert/html\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`Gotenberg PDF render failed (HTTP \${res.status})\`);
     const buffer = Buffer.from(await res.arrayBuffer());
-    return { buffer, mimeType: "application/pdf", size: buffer.length };
+    if (buffer.length < 5 || buffer.subarray(0, 5).toString("latin1") !== "%PDF-") {
+      throw new Error("PDF renderer returned a non-PDF payload");
+    }
+    const save = opts.saveAsAsset;
+    if (save) {
+      if (!assets?.create) throw new Error("Storage is required for pdf.render saveAsAsset");
+      const filename = typeof save === "object" && save.filename ? save.filename : "render.pdf";
+      const saved = await assets.create({ buffer, filename, mimeType: "application/pdf" });
+      return { assetId: saved.id, mimeType: "application/pdf" as const, size: buffer.length };
+    }
+    return { buffer, mimeType: "application/pdf" as const, size: buffer.length };
   };
 
   return { render, export: render };
@@ -346,11 +375,9 @@ export function createStorageAdapter() {
     });
   }
 
-  if (arch.services.includes("image")) {
-    files.push({
-      path: "src/lib/image.ts",
-      content: `export function createImageService() {
-  return {
+  if (arch.services.includes("image") || arch.services.includes("image-transform")) {
+    const generateMethod = arch.services.includes("image")
+      ? `
     async generate(input: { prompt: string; model?: string; size?: string; apiKey?: string }) {
       const apiKey = input.apiKey || process.env.OPENAI_API_KEY;
       if (!apiKey) throw new Error("OPENAI_API_KEY is required for ctx.services.image.generate()");
@@ -369,7 +396,73 @@ export function createStorageAdapter() {
       const data = (await res.json()) as any;
       const b64 = data?.data?.[0]?.b64_json || "";
       return { buffer: Buffer.from(b64, "base64"), mimeType: "image/png" };
+    },`
+      : "";
+    const transformMethods = arch.services.includes("image-transform")
+      ? `
+    async transform(input: {
+      input: { assetId: string };
+      crop?: { left: number; top: number; width: number; height: number };
+      resize?: { width?: number; height?: number; fit?: string; position?: string; withoutEnlargement?: boolean };
+      rotate?: 0 | 90 | 180 | 270;
+      flip?: boolean;
+      flop?: boolean;
+      format?: "jpeg" | "png" | "webp" | "avif";
+      quality?: number;
+      stripExif?: boolean;
+      stripIcc?: boolean;
+      output?: { filename?: string };
+    }) {
+      if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for ctx.services.image.transform()");
+      const loaded = await assets.getBuffer(input.input.assetId);
+      const src = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+      let pipeline = sharp(src, { limitInputPixels: Number(process.env.IMAGE_MAX_INPUT_PIXELS || 16777216) || false, pages: 1, animated: false }).rotate();
+      if (input.crop) pipeline = pipeline.extract(input.crop);
+      if (input.resize) pipeline = pipeline.resize(input.resize as any);
+      if (input.rotate) pipeline = pipeline.rotate(input.rotate);
+      if (input.flip) pipeline = pipeline.flip();
+      if (input.flop) pipeline = pipeline.flop();
+      if (input.stripExif === false && input.stripIcc !== true) pipeline = pipeline.withMetadata();
+      else if (input.stripExif === false) pipeline = pipeline.keepExif();
+      else if (input.stripIcc !== true) pipeline = pipeline.keepIccProfile();
+      const format = input.format || "png";
+      if (input.quality) pipeline = pipeline.toFormat(format, format === "png" ? { compressionLevel: 6 } : { quality: input.quality });
+      else pipeline = pipeline.toFormat(format);
+      const out = await pipeline.toBuffer({ resolveWithObject: true });
+      const mime = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : format === "avif" ? "image/avif" : "image/png";
+      const saved = await assets.create({
+        buffer: out.data,
+        filename: input.output?.filename || \`image.\${format === "jpeg" ? "jpg" : format}\`,
+        mimeType: mime,
+      });
+      return { assetId: saved.id, mimeType: mime, size: out.data.length, width: out.info.width, height: out.info.height, format };
     },
+    async probe(input: { input: { assetId: string } }) {
+      if (!assets?.getBuffer) throw new Error("Storage is required for ctx.services.image.probe()");
+      const loaded = await assets.getBuffer(input.input.assetId);
+      const src = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+      const meta = await sharp(src, { pages: 1, animated: false }).metadata();
+      return {
+        width: meta.width || 0,
+        height: meta.height || 0,
+        format: meta.format,
+        hasAlpha: Boolean(meta.hasAlpha),
+        orientation: meta.orientation || 1,
+        size: src.length,
+      };
+    },`
+      : "";
+    const sharpImport = arch.services.includes("image-transform") ? `import sharp from "sharp";\n\n` : "";
+    const imageSignature = arch.services.includes("image-transform")
+      ? `export function createImageService(assets?: {
+  getBuffer?: (assetId: string) => Promise<{ buffer: Buffer; mimeType?: string }>;
+  create?: (opts: { buffer: Buffer; filename: string; mimeType?: string }) => Promise<{ id: string; size?: number }>;
+}) {`
+      : `export function createImageService() {`;
+    files.push({
+      path: "src/lib/image.ts",
+      content: `${sharpImport}${imageSignature}
+  return {${generateMethod}${transformMethods}
   };
 }
 `,

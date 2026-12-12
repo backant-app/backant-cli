@@ -385,7 +385,7 @@ ${
   }
   if (arch.pdf === "gotenberg") {
     optionalImports.push(`import { createPdfService } from "./lib/pdf.js";`);
-    serviceInits.push(`pdf: createPdfService()`);
+    serviceInits.push(`pdf: createPdfService(assets)`);
   }
   if (arch.services.includes("media")) {
     optionalImports.push(`import { createMediaService } from "./lib/media.js";`);
@@ -407,9 +407,13 @@ ${
     optionalImports.push(`import { createTtsService } from "./lib/tts.js";`);
     serviceInits.push(`tts: createTtsService()`);
   }
-  if (arch.services.includes("image")) {
+  if (arch.services.includes("image") || arch.services.includes("image-transform")) {
     optionalImports.push(`import { createImageService } from "./lib/image.js";`);
-    serviceInits.push(`image: createImageService()`);
+    serviceInits.push(
+      arch.services.includes("image-transform")
+        ? `image: createImageService(assets)`
+        : `image: createImageService()`
+    );
   }
   if (arch.services.includes("csv") || arch.services.includes("json")) {
     const importedFns = [

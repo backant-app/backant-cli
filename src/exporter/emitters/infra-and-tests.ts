@@ -49,6 +49,9 @@ export function emitInfraAndTests(
   if (arch.video === "chromium-ffmpeg-worker") {
     deps["puppeteer-core"] = "^24.43.1";
   }
+  if (arch.services.includes("image-transform")) {
+    deps.sharp = "^0.34.5";
+  }
 
   // Sort dependencies deterministically
   const sortedDeps: Record<string, string> = {};

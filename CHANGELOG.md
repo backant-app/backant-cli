@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-12-12
+
+### Added
+- **Built-in Image Processing (`ctx.services.image.{transform, probe}`) & Direct-to-Bucket PDF (`saveAsAsset`, `files`) Parity (`backant export` & AI Agent Skills)**:
+  - `backant export` now detects `ctx.services.image.{transform, probe}` separately from `ctx.services.image.generate` (`usesImageTransform`) and emits standalone `src/lib/image.ts` with `sharp` in `package.json`, plus `files` and `saveAsAsset` support in `src/lib/pdf.ts`.
+  - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/storage.md`, `skills/backant/references/project-definitions.md`) with `ctx.services.image.{transform, probe}` and `ctx.services.pdf.render` `{ files, saveAsAsset }` guidance.
+
 ## [0.7.2] - 2026-12-12
 
 ### Added

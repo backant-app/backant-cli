@@ -143,11 +143,47 @@ export default async function (ctx) {
 
 PDF rules:
 - **JavaScript is disabled** in the renderer: build the final HTML server-side (template literals); `<script>`, charts drawn by JS, and client frameworks will not run. Use inline SVG for charts/QR codes.
-- Only **public `https://`** images/fonts, `data:` URIs, and inline CSS load. `http://`, `file://`, `localhost`, and private-network hosts are blocked.
-- Limits: `2 MB` combined `html` + `headerHtml` + `footerHtml`, `25 MB` output PDF, `30s` per render (also capped by the enclosing Action/Job deadline). Reference large images by URL instead of base64-inlining them.
+- The sidecar is air-gapped, so remote `https://` images and fonts do **not** load. Use `data:` URIs and inline CSS inside the HTML cap, or attach an already-uploaded raster with `files: [{ assetId, filename }]` and `<img src="filename">` (jpeg, png, webp, gif, avif). `http://`, `file://`, and private hosts stay blocked.
+- `saveAsAsset` defaults to false and returns `{ buffer, mimeType, size, durationMs }`. `saveAsAsset: true` (or `{ filename, metadata }`) stores the PDF and returns `{ assetId, mimeType, size, durationMs }` with no `buffer`. The first bytes must be `%PDF-`; a non-PDF body is discarded before any asset is created.
+- Limits: `2 MB` combined `html` + `headerHtml` + `footerHtml`, `12 MB` total multipart body (Gotenberg's existing `--api-body-limit`; `PDF_RENDER_INPUT_TOO_LARGE` when the estimate exceeds it), `25 MB` output PDF, `30s` per render (also capped by the enclosing Action/Job deadline).
 - For bulk or multi-document generation, render inside `ctx.jobs.run()`; the renderer is concurrency-limited and returns `[PDF_RENDER_BUSY]` under load.
 - Stable error codes: `PDF_RENDER_NOT_CONFIGURED`, `PDF_RENDER_INVALID_INPUT`, `PDF_RENDER_INPUT_TOO_LARGE`, `PDF_RENDER_OUTPUT_TOO_LARGE`, `PDF_RENDER_BUSY`, `PDF_RENDER_TIMEOUT`, `PDF_RENDER_FAILED`.
 - `ctx.services.pdf.export(...)` is an alias of `render(...)`.
+
+```ts
+const pdf = await ctx.services.pdf.render({
+  html: `<img src="slide.png" style="width:100%">`,
+  files: [{ assetId: slide.id, filename: "slide.png" }],
+  saveAsAsset: { filename: "deck.pdf" },
+});
+// pdf => { assetId, mimeType: "application/pdf", size, durationMs }
+```
+
+## Built-in Image Transform (`ctx.services.image.transform` / `probe`)
+
+Raster processing uses the same air-gapped `studio-media` sidecar as audio (`sharp` / libvips). It is not `ctx.services.image.generate` (that remains the AI provider call) and it is not attached to `ctx.services.get("image")`.
+
+```ts
+const slide = await ctx.services.image.transform({
+  input: { assetId: upload.id },
+  crop: { left: 0, top: 0, width: 1080, height: 1920 },
+  resize: { width: 1080, height: 1920, fit: "cover", position: "centre" },
+  rotate: 0,
+  format: "webp",
+  quality: 80,
+});
+// slide => { assetId, mimeType, size, width, height, format, durationMs }
+
+const meta = await ctx.services.image.probe({ input: { assetId: slide.assetId } });
+```
+
+- Input is only `{ assetId }`. The return is only an asset id plus dimensions. There is no `output: "buffer"` and no sandbox `Buffer` input. Read bytes later with `ctx.assets.getBuffer(assetId)` when you actually need them.
+- Pipeline order: EXIF auto-orient, then `crop` in that oriented pixel space, then `resize`, then `rotate` (`0 | 90 | 180 | 270`), then `flip` / `flop`.
+- Inputs: jpeg, png, webp, avif, gif (first frame). SVG and TIFF are rejected.
+- `stripExif` defaults to `true` (EXIF/XMP dropped). `stripIcc` defaults to `false` (ICC profile kept).
+- `IMAGE_MAX_INPUT_PIXELS` defaults to `16777216` (4096×4096). `resize.position` is an allowlist (`centre`, compass points, `entropy`, `attention`).
+- Image transform and `ctx.services.media` share one concurrency semaphore on the sidecar.
+- `backant export` emits in-process `sharp` for `.transform` / `.probe` and does not require `OPENAI_API_KEY` unless the project also calls `.generate`.
 
 ## 4. Built-in Media Service (`ctx.services.media` — FFmpeg Sidecar)
 
