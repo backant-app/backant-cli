@@ -72,9 +72,17 @@ export function createRequestContext(
     jobs?: any;
     assets?: any;
     services?: Record<string, any>;
+    signal?: AbortSignal;
   }
 ): BackantContext {
   const controller = new AbortController();
+  if (deps.signal) {
+    if (deps.signal.aborted) {
+      controller.abort(deps.signal.reason);
+    } else {
+      deps.signal.addEventListener("abort", () => controller.abort(deps.signal?.reason), { once: true });
+    }
+  }
   const secretsProxy = new Proxy<Record<string, string | undefined>>(
     {},
     {
@@ -173,6 +181,7 @@ export function createRequestContext(
   files.push({
     path: "src/routes/index.ts",
     content: `import { Router, type Request, type Response, type NextFunction } from "express";
+import { Readable } from "node:stream";
 import { createRequestContext, HttpActionError, type BackantContext } from "../lib/context.js";
 ${
   arch.auth !== "none"
@@ -195,6 +204,13 @@ export function createApiRouter(deps: RouterDeps): Router {
 
   function wrapHandler(fn: (ctx: BackantContext) => Promise<any>) {
     return async (req: Request, res: Response, next: NextFunction) => {
+      const reqAbortController = new AbortController();
+      const onClose = () => {
+        if (!res.writableFinished && !res.writableEnded) {
+          reqAbortController.abort(new Error("Client disconnected"));
+        }
+      };
+      res.on("close", onClose);
       try {
         ${
           arch.auth !== "none"
@@ -203,10 +219,74 @@ export function createApiRouter(deps: RouterDeps): Router {
           { user: (req as any).user, organization: (req as any).organization },
           { enforceModelAccess, assertImmutableOwnership: assertImmutableOwnershipForModel }
         );
-        const ctx = createRequestContext(req, { ...deps, models: scopedModels });`
-            : `const ctx = createRequestContext(req, deps);`
+        const ctx = createRequestContext(req, { ...deps, models: scopedModels, signal: reqAbortController.signal });`
+            : `const ctx = createRequestContext(req, { ...deps, signal: reqAbortController.signal });`
         }
         const result = await fn(ctx);
+        const isReadableStream = (v: unknown): v is ReadableStream<any> =>
+          typeof ReadableStream !== "undefined" &&
+          (v instanceof ReadableStream ||
+            (typeof v === "object" && v !== null && typeof (v as any).getReader === "function"));
+        const isWebResponse = (v: unknown): v is globalThis.Response =>
+          typeof Response !== "undefined" &&
+          (v instanceof Response ||
+            (typeof v === "object" &&
+              v !== null &&
+              typeof (v as any).status === "number" &&
+              (v as any).headers !== undefined &&
+              typeof (v as any).headers?.forEach === "function" &&
+              "body" in v));
+
+        if (isWebResponse(result) || isReadableStream(result)) {
+          const status = isWebResponse(result) ? result.status : 200;
+          const blocked = new Set(["content-length", "transfer-encoding", "connection", "keep-alive", "set-cookie"]);
+          let ct = "";
+          let hasCacheControl = false;
+          if (isWebResponse(result) && result.headers) {
+            result.headers.forEach((value, key) => {
+              const lower = key.toLowerCase();
+              if (!blocked.has(lower) && !/[\\r\\n]/.test(key) && !/[\\r\\n]/.test(String(value))) {
+                if (lower === "content-type") ct = String(value).toLowerCase();
+                if (lower === "cache-control") hasCacheControl = true;
+                res.setHeader(key, String(value));
+              }
+            });
+          }
+          if (ct.includes("text/event-stream")) {
+            if (!hasCacheControl) res.setHeader("Cache-Control", "no-cache, no-transform");
+            res.setHeader("X-Accel-Buffering", "no");
+          }
+          res.status(status);
+          if (typeof (res as any).flushHeaders === "function") (res as any).flushHeaders();
+          if (ct.includes("text/event-stream") && !res.writableEnded && !res.destroyed) {
+            res.write(": ok\\n\\n");
+          }
+          const bodyStream = isWebResponse(result) ? result.body : result;
+          if (!bodyStream) {
+            res.end();
+            return;
+          }
+          await new Promise<void>((resolve, reject) => {
+            const nodeStream = Readable.fromWeb(bodyStream as any);
+            nodeStream.on("error", (streamErr: any) => {
+              if (!res.writableEnded && !res.destroyed) {
+                if (ct.includes("text/event-stream")) {
+                  res.write(\`event: error\\ndata: \${JSON.stringify({ message: streamErr?.message || "Stream error" })}\\n\\n\`);
+                }
+                res.end();
+              }
+              resolve();
+            });
+            res.on("close", () => {
+              if (!res.writableFinished) nodeStream.destroy();
+              resolve();
+            });
+            nodeStream.on("end", resolve);
+            nodeStream.pipe(res);
+          });
+          return;
+        }
+
         if (result && typeof result === "object" && (result as any).__backantJson === true) {
           const jsonRes = result as { status: number; data: unknown; headers?: Record<string, string> };
           if (jsonRes.headers) {
@@ -217,6 +297,10 @@ export function createApiRouter(deps: RouterDeps): Router {
         }
         res.status(200).json(result ?? { ok: true });
       } catch (err) {
+        if (res.headersSent) {
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return;
+        }
         if (err instanceof HttpActionError) {
           res.status(err.status).json({
             success: false,
@@ -226,6 +310,8 @@ export function createApiRouter(deps: RouterDeps): Router {
           return;
         }
         next(err);
+      } finally {
+        res.off("close", onClose);
       }
     };
   }

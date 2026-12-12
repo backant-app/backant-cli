@@ -12,6 +12,7 @@ Use this reference when creating or changing a model, HTTP route, action, job, o
   - Read request inputs from `ctx.req`: `ctx.req.body`, `ctx.req.params`, `ctx.req.query`, `ctx.req.headers`, `ctx.req.files`, `ctx.req.user`, `ctx.req.method`, `ctx.req.path`.
   - Return JSON (`200 OK`) by returning a plain serializable object: `return { ok: true, items };`.
   - Return a custom HTTP status or response headers with `return ctx.json({ error: "Not found" }, 404)` or `return ctx.json({ data: created }, 201, { "x-request-mode": "created" })`.
+  - Stream SSE, NDJSON, or chunked HTTP responses directly from Route Actions by returning a Web-standard `Response(readableStream, { status: 200, headers: { "Content-Type": "text/event-stream" } })` or `ReadableStream` (supports real-time `fetch().body` upstream streaming, bidirectional backpressure, `ctx.signal` client-disconnect abort, and 1:1 `backant export` parity; Flow actions and Jobs cannot return `Response`/`ReadableStream`).
   - Raise deterministic HTTP errors from anywhere in the handler via `ctx.error(400, "TITLE_REQUIRED", "Title is required")`.
 - **Unified Ecosystem Capabilities on `ctx` (Routes, Flows, and Jobs):**
   - `ctx.models.<Model>` — Validated Model CRUD API (enforces Zod schemas and `applicationAuth.dataPolicies`).
