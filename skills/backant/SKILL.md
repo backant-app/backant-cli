@@ -58,7 +58,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Never manually report an error that was already automatically reported.
 - Use `backant report --type dx` for undocumented DX or documentation problems not captured by the CLI.
 - Never attach project files, schemas, environment variables, or secrets without explicit user permission.
-- To triage failed action requests (`5xx` or `traceId: "tr_..."`) or inspect action inputs/outputs, use `backant logs list --errors --since 24h` or `backant logs list --trace <traceId>` (list omits bodies), then `backant logs get <executionId>` to inspect `httpCalls` (including `errorCode` / `errorCause` on transport failures), `dbOperations`, `consoleLogs`, and (in `dev`) redacted `request.body` / `response.body`.
+- To triage failed action requests (`5xx` or `traceId: "tr_..."`) or inspect action inputs/outputs, use `backant logs list --errors --since 24h` or `backant logs list --trace <traceId>` (list omits bodies), then `backant logs get <executionId>` to inspect `httpCalls` (including `errorCode` / `errorCause` on transport failures), `dbOperations`, `consoleLogs`, and (in `dev`) redacted `request.body` / `response.body` — or use the corresponding `backant_logs_list`, `backant_logs_get`, `backant_call_endpoint`, and `backant_inspect_project` tools via `backant mcp`.
 
 ## Flow Debugger SDK (`@backant-app/flow-sdk`)
 Use `@backant-app/flow-sdk` (`BackantFlowViewer` + `@backant-app/flow-sdk/styles.css`) when embedding a read-only Flow Debugger, schema-driven parameter inspector (`nodeParamSchemas`), isolated node testing (`onRunNode`), or step-by-step breakpoint controls (`breakpoints`, `onToggleBreakpoint`) in a React frontend.

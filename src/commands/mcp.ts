@@ -6,7 +6,8 @@ import { validateProject } from "./validate.js";
 import { generateSnapshot } from "./snapshot.js";
 import { readSkillDocument } from "./skill.js";
 import { buildUnifiedOverview } from "./overview.js";
-import { exportModelDataForMcp } from "./data-exploration.js";
+import { exportModelDataForMcp, withServer } from "./data-exploration.js";
+import { fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -138,7 +139,271 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "backant_logs_list",
+    description:
+      "List execution log summaries (read-only; omits request/response bodies) for a Backant server environment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        since: {
+          type: "string",
+          enum: ["30m", "1h", "24h", "7d", "30d"],
+          description: "Relative time window.",
+        },
+        start: { type: "string", description: "Custom inclusive start ISO date (requires end)." },
+        end: { type: "string", description: "Custom inclusive end ISO date (requires start)." },
+        errors: { type: "boolean", description: "Only return executions with errors." },
+        status: { type: "number", description: "Filter by HTTP response status code (100-599)." },
+        trace: { type: "string", description: "Filter by request traceId (e.g. tr_...)." },
+        page: { type: "number", description: "Page number (default: 1)." },
+        pageSize: { type: "number", description: "Records per page (1-100, default: 50)." },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_logs_get",
+    description:
+      "Fetch a single execution log with dbOperations, httpCalls, serviceCalls, consoleLogs, jobExecutions, error, and (in dev) redacted request/response bodies.",
+    inputSchema: {
+      type: "object",
+      required: ["executionId"],
+      properties: {
+        executionId: { type: "string", description: "Execution ID to inspect." },
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_call_endpoint",
+    description:
+      "Invoke a live Backant runtime HTTP route on a server environment and return status, durationMs, traceId, headers, and parsed body.",
+    inputSchema: {
+      type: "object",
+      required: ["path"],
+      properties: {
+        method: {
+          type: "string",
+          enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+          description: "HTTP method (default: GET).",
+        },
+        path: {
+          type: "string",
+          description: "Route path relative to /:serverId/:env, e.g. '/hello' or '/api/orders'.",
+        },
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        query: {
+          type: "object",
+          description: "Optional query parameters as key-value pairs.",
+        },
+        headers: {
+          type: "object",
+          description: "Optional request headers.",
+        },
+        body: {
+          description: "Optional JSON object/array or string request body.",
+        },
+        authToken: {
+          type: "string",
+          description: "Optional application user Bearer token for authenticated routes.",
+        },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_inspect_project",
+    description:
+      "Inspect a local Backant project's routes, models, jobs, flows, services, and assets in a single structured summary.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectDir: {
+          type: "string",
+          description: "Path to the Backant project directory (defaults to current working directory).",
+        },
+      },
+    },
+  },
 ] as const;
+
+const ALLOWED_HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+
+function summarizeProjectSnapshot(projectDir: string) {
+  const snapshot: any = generateSnapshot(projectDir);
+  const routes = Array.isArray(snapshot?.routes) ? snapshot.routes : [];
+  const models = Array.isArray(snapshot?.models) ? snapshot.models : [];
+  const jobs = Array.isArray(snapshot?.jobs) ? snapshot.jobs : [];
+  const flows = Array.isArray(snapshot?.flows) ? snapshot.flows : [];
+  const services = Array.isArray(snapshot?.services) ? snapshot.services : [];
+  const assets = Array.isArray(snapshot?.assets) ? snapshot.assets : [];
+
+  return {
+    projectDir,
+    projectName: snapshot?.projectName || snapshot?.name,
+    schemaVersion: snapshot?.schemaVersion,
+    routes: routes.map((r: any) => ({
+      method: r.method,
+      path: r.path,
+      auth: r.auth ?? r.requiresAuth ?? undefined,
+      public: r.public ?? undefined,
+      timeoutMs: r.timeoutMs ?? undefined,
+    })),
+    models: models.map((m: any) => ({
+      name: m.modelName || m.name,
+      fieldsCount: Array.isArray(m.fields) ? m.fields.length : 0,
+      fields: Array.isArray(m.fields) ? m.fields.map((f: any) => f.name) : [],
+    })),
+    jobs: jobs.map((j: any) => ({
+      name: j.name || j.id,
+      schedule: j.schedule ?? j.cron ?? undefined,
+      retries: j.retries ?? undefined,
+    })),
+    flows: flows.map((f: any) => ({
+      name: f.name || f.id,
+      trigger: f.trigger ?? undefined,
+      nodesCount: Array.isArray(f.nodes) ? f.nodes.length : 0,
+    })),
+    services: services.map((s: any) => s.name || s.id || s),
+    assets: assets.map((a: any) => a.name || a.id || a),
+  };
+}
+
+async function callEndpointForMcp(args: Record<string, any>) {
+  const rawMethod = typeof args.method === "string" && args.method ? args.method.toUpperCase() : "GET";
+  if (!ALLOWED_HTTP_METHODS.has(rawMethod)) {
+    throw new Error(`Unsupported HTTP method "${rawMethod}".`);
+  }
+  if (typeof args.path !== "string" || !args.path.trim()) {
+    throw new Error("Missing required argument: path");
+  }
+  const rawPath = args.path.trim();
+  if (/^https?:\/\//i.test(rawPath)) {
+    throw new Error("path must be relative to /:serverId/:env, not a full URL.");
+  }
+  const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+
+  const ctx = await withServer({
+    server: args.server,
+    env: args.env,
+    ...(typeof args.url === "string" && args.url ? { url: args.url } : {}),
+    ...(typeof args.token === "string" && args.token ? { token: args.token } : {}),
+    ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+  });
+
+  const baseUrl = ctx.apiUrl.endsWith("/api") ? ctx.apiUrl.slice(0, -4) : ctx.apiUrl;
+  const targetUrl = new URL(
+    `${baseUrl}/${encodeURIComponent(ctx.serverId)}/${encodeURIComponent(ctx.env)}${normalizedPath}`
+  );
+
+  if (args.query && typeof args.query === "object" && !Array.isArray(args.query)) {
+    for (const [k, v] of Object.entries(args.query)) {
+      if (v !== undefined && v !== null) {
+        targetUrl.searchParams.set(k, String(v));
+      }
+    }
+  }
+
+  const headers: Record<string, string> = {};
+  if (args.headers && typeof args.headers === "object" && !Array.isArray(args.headers)) {
+    for (const [k, v] of Object.entries(args.headers)) {
+      if (v !== undefined && v !== null) headers[k] = String(v);
+    }
+  }
+  if (
+    typeof args.authToken === "string" &&
+    args.authToken.trim() &&
+    !Object.keys(headers).some((k) => k.toLowerCase() === "authorization")
+  ) {
+    headers["Authorization"] = `Bearer ${args.authToken.trim()}`;
+  }
+
+  let bodyPayload: string | undefined;
+  if (args.body !== undefined && rawMethod !== "GET" && rawMethod !== "HEAD") {
+    if (typeof args.body === "string") {
+      bodyPayload = args.body;
+    } else {
+      bodyPayload = JSON.stringify(args.body);
+      if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+        headers["Content-Type"] = "application/json";
+      }
+    }
+  }
+
+  const startedAt = Date.now();
+  const response = await fetch(targetUrl, {
+    method: rawMethod,
+    headers,
+    ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
+  });
+  const durationMs = Date.now() - startedAt;
+
+  const responseText = await response.text();
+  let parsedBody: unknown = responseText;
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json") || responseText.trim().startsWith("{") || responseText.trim().startsWith("[")) {
+    try {
+      parsedBody = JSON.parse(responseText);
+    } catch {
+      parsedBody = responseText;
+    }
+  }
+
+  const responseHeaders: Record<string, string> = {};
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() === "set-cookie") {
+      responseHeaders[key] = "[REDACTED]";
+    } else {
+      responseHeaders[key] = value;
+    }
+  });
+
+  const traceId =
+    response.headers.get("x-trace-id") ||
+    (parsedBody && typeof parsedBody === "object" && typeof (parsedBody as any).traceId === "string"
+      ? (parsedBody as any).traceId
+      : undefined);
+
+  return {
+    serverId: ctx.serverId,
+    env: ctx.env,
+    method: rawMethod,
+    url: targetUrl.toString(),
+    status: response.status,
+    ok: response.ok,
+    durationMs,
+    ...(traceId ? { traceId } : {}),
+    headers: responseHeaders,
+    body: parsedBody,
+  };
+}
 
 function textResult(
   payload: unknown,
@@ -201,6 +466,45 @@ export async function callMcpTool(
           ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
         });
         return textResult(data);
+      }
+      case "backant_logs_list": {
+        const data = await fetchExecutionLogs({
+          server: args.server,
+          env: args.env,
+          since: typeof args.since === "string" ? args.since : undefined,
+          start: typeof args.start === "string" ? args.start : undefined,
+          end: typeof args.end === "string" ? args.end : undefined,
+          errors: Boolean(args.errors),
+          status: args.status !== undefined ? String(args.status) : undefined,
+          trace: typeof args.trace === "string" ? args.trace : undefined,
+          page: args.page !== undefined ? String(args.page) : undefined,
+          pageSize: args.pageSize !== undefined ? String(args.pageSize) : undefined,
+          ...(typeof args.url === "string" && args.url ? { url: args.url } : {}),
+          ...(typeof args.token === "string" && args.token ? { token: args.token } : {}),
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_logs_get": {
+        if (!args.executionId || typeof args.executionId !== "string") {
+          return textResult("Missing required argument: executionId", true);
+        }
+        const data = await fetchExecutionLog(args.executionId, {
+          server: args.server,
+          env: args.env,
+          ...(typeof args.url === "string" && args.url ? { url: args.url } : {}),
+          ...(typeof args.token === "string" && args.token ? { token: args.token } : {}),
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_call_endpoint": {
+        const data = await callEndpointForMcp(args);
+        return textResult(data);
+      }
+      case "backant_inspect_project": {
+        const projectDir = path.resolve(args.projectDir || process.cwd());
+        return textResult(summarizeProjectSnapshot(projectDir));
       }
       default:
         return textResult(`Unknown tool: ${name}`, true);

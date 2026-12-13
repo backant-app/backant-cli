@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.11] - 2026-12-13
+
+### Added
+- **Expanded MCP Server (`backant mcp`)**: Added `backant_logs_list`, `backant_logs_get`, `backant_call_endpoint`, and `backant_inspect_project` so MCP-connected agents can inspect project resources, invoke live runtime routes, capture `traceId`s, and debug full execution traces (including redacted `dev` request/response bodies).
+
 ## [0.7.10] - 2026-12-13
 
 ### Changed

@@ -154,4 +154,150 @@ describe("backant mcp server & backant data export", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("supports backant_inspect_project, backant_logs_list, backant_logs_get, and backant_call_endpoint", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-mcp-tools-"));
+    const projectDir = initializeProject("mcp-demo", tmpDir, { template: "saas" });
+
+    let seenEndpointAuth: string | undefined;
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (url.pathname === "/execution-logs" || url.pathname === "/api/execution-logs") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                executionId: "exec_1",
+                actionId: "POST /orders",
+                startTime: "2026-12-13T10:00:00.000Z",
+                request: { method: "POST", path: "/orders", body: { item: "book" } },
+                response: { status: 201, body: { id: "ord_1" } },
+              },
+            ],
+            pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
+          })
+        );
+        return;
+      }
+      if (url.pathname === "/execution-logs/exec_1" || url.pathname === "/api/execution-logs/exec_1") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            success: true,
+            data: {
+              executionId: "exec_1",
+              actionId: "POST /orders",
+              request: { method: "POST", path: "/orders", body: { item: "book", apiKey: "secret-key" } },
+              response: { status: 201, body: { id: "ord_1" } },
+            },
+          })
+        );
+        return;
+      }
+      if (url.pathname === "/server-test-1/dev/orders") {
+        seenEndpointAuth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+        let rawBody = "";
+        req.on("data", (chunk) => {
+          rawBody += chunk;
+        });
+        req.on("end", () => {
+          res.statusCode = 201;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("x-trace-id", "tr_mcp_123");
+          res.setHeader("set-cookie", "session=secret-cookie; HttpOnly");
+          res.end(
+            JSON.stringify({
+              ok: true,
+              receivedQuery: url.searchParams.get("dryRun"),
+              receivedBody: rawBody ? JSON.parse(rawBody) : null,
+            })
+          );
+        });
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ success: false, error: "Not found" }));
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const apiUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const inspectResp = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: { name: "backant_inspect_project", arguments: { projectDir } },
+      });
+      assert.ok(!(inspectResp?.result as any).isError);
+      const inspected = JSON.parse((inspectResp?.result as any).content[0].text);
+      assert.ok(Array.isArray(inspected.routes) && inspected.routes.length > 0);
+      assert.ok(Array.isArray(inspected.models));
+
+      const logsListResp = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: {
+          name: "backant_logs_list",
+          arguments: { server: "server-test-1", env: "dev", url: apiUrl, token: "platform-tok" },
+        },
+      });
+      assert.ok(!(logsListResp?.result as any).isError);
+      const listData = JSON.parse((logsListResp?.result as any).content[0].text);
+      assert.equal(listData.logs.length, 1);
+      assert.equal(listData.logs[0].request.body, undefined);
+      assert.equal(listData.logs[0].response.body, undefined);
+
+      const logsGetResp = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "backant_logs_get",
+          arguments: { executionId: "exec_1", server: "server-test-1", env: "dev", url: apiUrl, token: "platform-tok" },
+        },
+      });
+      assert.ok(!(logsGetResp?.result as any).isError);
+      const getData = JSON.parse((logsGetResp?.result as any).content[0].text);
+      assert.equal(getData.log.request.body.item, "book");
+      assert.equal(getData.log.request.body.apiKey, "[REDACTED]");
+      assert.equal(getData.log.response.body.id, "ord_1");
+
+      const callResp = await handleMcpMessage({
+        jsonrpc: "2.0",
+        id: 13,
+        method: "tools/call",
+        params: {
+          name: "backant_call_endpoint",
+          arguments: {
+            method: "POST",
+            path: "/orders",
+            server: "server-test-1",
+            env: "dev",
+            query: { dryRun: "1" },
+            body: { item: "book" },
+            authToken: "app-user-jwt",
+            url: apiUrl,
+            token: "platform-tok",
+          },
+        },
+      });
+      assert.ok(!(callResp?.result as any).isError);
+      const callData = JSON.parse((callResp?.result as any).content[0].text);
+      assert.equal(callData.status, 201);
+      assert.equal(callData.traceId, "tr_mcp_123");
+      assert.equal(callData.headers["set-cookie"], "[REDACTED]");
+      assert.equal(callData.body.receivedQuery, "1");
+      assert.deepEqual(callData.body.receivedBody, { item: "book" });
+      assert.equal(seenEndpointAuth, "Bearer app-user-jwt");
+    } finally {
+      server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { addTargetOptions } from "../utils/connection.js";
 import { queryString, redactDocument, request, withServer, type Options } from "./data-exploration.js";
 
-type LogOptions = Options & {
+export type LogOptions = Options & {
   since?: string;
   errors?: boolean;
   status?: string;
@@ -29,31 +29,47 @@ function fail(error: unknown): void {
   process.exitCode = 1;
 }
 
+export async function fetchExecutionLogs(options: LogOptions) {
+  if (options.since && !validSince.has(options.since)) throw new Error("--since must be 30m, 1h, 24h, 7d, or 30d.");
+  if (!!options.start !== !!options.end) throw new Error("--start and --end must be provided together.");
+  if (options.since && options.start) throw new Error("Use either --since or --start/--end.");
+  const page = Number(options.page || 1);
+  const pageSize = Number(options.pageSize || 50);
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw new Error("--page must be positive and --page-size must be between 1 and 100.");
+  }
+  const status = options.status === undefined ? undefined : Number(options.status);
+  if (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599)) throw new Error("--status must be an HTTP status from 100 to 599.");
+  const ctx = await withServer(options);
+  const query = new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(queryString(ctx))), page: String(page), pageSize: String(pageSize) });
+  if (options.since) query.set("since", options.since);
+  if (options.start && options.end) { query.set("start", options.start); query.set("end", options.end); }
+  if (status !== undefined) query.set("status", String(status));
+  if (options.trace) query.set("traceId", options.trace.trim());
+  if (options.errors) query.set("errors", "true");
+  const result = await request<any>(ctx, `/execution-logs?${query.toString()}`);
+  const logs = (result.data || []).map((entry: any) => safeLog(entry, false));
+  return { serverId: ctx.serverId, env: ctx.env, page, logs, pagination: result.pagination };
+}
+
+export async function fetchExecutionLog(executionId: string, options: Options) {
+  if (!executionId || typeof executionId !== "string") {
+    throw new Error("Missing required argument: executionId");
+  }
+  const ctx = await withServer(options);
+  const query = new URLSearchParams(queryString(ctx));
+  const result = await request<any>(ctx, `/execution-logs/${encodeURIComponent(executionId)}?${query.toString()}`);
+  const log = safeLog(result.data, true);
+  return { serverId: ctx.serverId, env: ctx.env, log };
+}
+
 async function listLogs(options: LogOptions): Promise<void> {
   try {
-    if (options.since && !validSince.has(options.since)) throw new Error("--since must be 30m, 1h, 24h, 7d, or 30d.");
-    if (!!options.start !== !!options.end) throw new Error("--start and --end must be provided together.");
-    if (options.since && options.start) throw new Error("Use either --since or --start/--end.");
-    const page = Number(options.page || 1);
-    const pageSize = Number(options.pageSize || 50);
-    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
-      throw new Error("--page must be positive and --page-size must be between 1 and 100.");
-    }
-    const status = options.status === undefined ? undefined : Number(options.status);
-    if (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599)) throw new Error("--status must be an HTTP status from 100 to 599.");
-    const ctx = await withServer(options);
-    const query = new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(queryString(ctx))), page: String(page), pageSize: String(pageSize) });
-    if (options.since) query.set("since", options.since);
-    if (options.start && options.end) { query.set("start", options.start); query.set("end", options.end); }
-    if (status !== undefined) query.set("status", String(status));
-    if (options.trace) query.set("traceId", options.trace.trim());
-    if (options.errors) query.set("errors", "true");
-    const result = await request<any>(ctx, `/execution-logs?${query.toString()}`);
-    const logs = (result.data || []).map((entry: any) => safeLog(entry, false));
-    const output = { serverId: ctx.serverId, env: ctx.env, logs, pagination: result.pagination };
+    const { serverId, env, page, logs, pagination } = await fetchExecutionLogs(options);
+    const output = { serverId, env, logs, pagination };
     if (options.json) console.log(JSON.stringify(output, null, 2));
     else {
-      console.log(`Execution logs (${ctx.env}) — ${result.pagination?.total ?? logs.length} record(s), page ${page}/${result.pagination?.totalPages ?? 1}`);
+      console.log(`Execution logs (${env}) — ${pagination?.total ?? logs.length} record(s), page ${page}/${pagination?.totalPages ?? 1}`);
       for (const log of logs) console.log(`  ${log.startTime || "time unknown"} | ${log.response?.status ?? (log.error ? "ERROR" : "—")} | ${log.actionId} | ${log.executionId} | ${log.request?.method || ""} ${log.request?.path || ""}`);
       if (!logs.length) console.log("  No execution logs found.");
     }
@@ -62,11 +78,8 @@ async function listLogs(options: LogOptions): Promise<void> {
 
 async function getLog(executionId: string, options: Options): Promise<void> {
   try {
-    const ctx = await withServer(options);
-    const query = new URLSearchParams(queryString(ctx));
-    const result = await request<any>(ctx, `/execution-logs/${encodeURIComponent(executionId)}?${query.toString()}`);
-    const log = safeLog(result.data, true);
-    if (options.json) console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, log }, null, 2));
+    const { serverId, env, log } = await fetchExecutionLog(executionId, options);
+    if (options.json) console.log(JSON.stringify({ serverId, env, log }, null, 2));
     else console.log(`Execution ${log.executionId}\n${log.startTime || ""} | ${log.actionId} | ${log.response?.status ?? (log.error ? "ERROR" : "—")}\n${JSON.stringify(log, null, 2)}`);
   } catch (error) { fail(error); }
 }
