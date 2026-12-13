@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.7] - 2026-12-13
+
+### Fixed
+- **`backant storage migrate` & `list` Filters**: Added `--created-by` (e.g. `--created-by __anonymous__`) and `--from-visibility` filters, made `--from` optional when `--created-by`, `--from-visibility`, or `--asset-ids` is provided, and exposed `tenantId` in `backant storage list --json` output.
+
 ## [0.7.6] - 2026-12-13
 
 ### Added

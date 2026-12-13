@@ -430,8 +430,10 @@ targetOptions(
 targetOptions(
   storage
     .command("migrate")
-    .description("Reassign tenant ownership or visibility of stored assets (e.g. __public__ -> userId or public)")
-    .option("--from <tenantId>", "Source tenantId (default: __public__)", "__public__")
+    .description("Reassign tenant ownership or visibility of stored assets (e.g. --created-by __anonymous__ or --from __public__)")
+    .option("--from <tenantId>", "Filter by source tenantId (e.g. __public__)")
+    .option("--created-by <userId>", "Filter by createdBy (e.g. __anonymous__)")
+    .option("--from-visibility <vis>", "Filter by current visibility: public, private, restricted")
     .option("--to <tenantId>", "Target tenantId (e.g. userId or serverId)")
     .option("--visibility <vis>", "Target visibility: public, private, restricted")
     .option("--asset-ids <ids>", "Comma-separated asset IDs to scope migration")
@@ -451,13 +453,19 @@ targetOptions(
             .filter(Boolean)
         : undefined;
 
+    if (!options.from && !options.createdBy && !options.fromVisibility && !(assetIds && assetIds.length > 0)) {
+      throw new Error("Specify at least one filter: --from, --created-by, --from-visibility, or --asset-ids");
+    }
+
     const res = await request<any>(
       ctx,
       `/system/servers/${encodeURIComponent(ctx.serverId)}/assets/migrate?env=${encodeURIComponent(ctx.env)}`,
       {
         method: "POST",
         body: JSON.stringify({
-          fromTenantId: options.from || "__public__",
+          ...(options.from ? { fromTenantId: options.from } : {}),
+          ...(options.createdBy ? { createdBy: options.createdBy } : {}),
+          ...(options.fromVisibility ? { fromVisibility: options.fromVisibility } : {}),
           ...(options.to ? { toTenantId: options.to } : {}),
           ...(options.visibility ? { visibility: options.visibility } : {}),
           ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
