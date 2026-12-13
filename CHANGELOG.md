@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.9] - 2026-12-13
+
+### Fixed
+- **NPM Clean Install (`@backant-app/sandbox-compiler@^0.1.0`)**: Replaced `file:vendor/...` dependency with published `@backant-app/sandbox-compiler@^0.1.0` so `npm install -g backant-cli@latest` installs cleanly across all platforms without `ENOENT`.
+
 ## [0.7.8] - 2026-12-13
 
 ### Fixed

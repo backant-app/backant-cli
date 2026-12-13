@@ -39,10 +39,12 @@ const requiredFiles = [
   "skills/backant/references/project-definitions.md",
   "skills/backant/references/auth-and-email.md",
   "skills/backant/references/storage.md",
-  ...Object.values(packageJson.dependencies || {})
-    .filter((v) => typeof v === "string" && v.startsWith("file:"))
-    .map((v) => v.slice("file:".length)),
 ];
+for (const [dep, spec] of Object.entries(packageJson.dependencies || {})) {
+  if (typeof spec === "string" && spec.startsWith("file:")) {
+    throw new Error(`Published CLI package must not use local file: dependency (${dep}: ${spec}). Publish the dependency to npm instead.`);
+  }
+}
 const missingFiles = requiredFiles.filter((file) => !packedFiles.has(file));
 
 if (missingFiles.length > 0) {
