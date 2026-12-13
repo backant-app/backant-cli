@@ -427,4 +427,68 @@ targetOptions(
   }
 });
 
+targetOptions(
+  storage
+    .command("migrate")
+    .description("Reassign tenant ownership or visibility of stored assets (e.g. __public__ -> userId or public)")
+    .option("--from <tenantId>", "Source tenantId (default: __public__)", "__public__")
+    .option("--to <tenantId>", "Target tenantId (e.g. userId or serverId)")
+    .option("--visibility <vis>", "Target visibility: public, private, restricted")
+    .option("--asset-ids <ids>", "Comma-separated asset IDs to scope migration")
+    .option("--limit <n>", "Max assets per batch (default: 500)")
+    .option("--dry-run", "Preview matching assets without modifying records")
+).action(async (options: any) => {
+  try {
+    if (!options.to && !options.visibility) {
+      throw new Error("Specify at least --to <tenantId> or --visibility <public|private|restricted>");
+    }
+    const ctx = await withServer(options);
+    const assetIds =
+      typeof options.assetIds === "string"
+        ? options.assetIds
+            .split(",")
+            .map((s: string) => s.trim())
+            .filter(Boolean)
+        : undefined;
+
+    const res = await request<any>(
+      ctx,
+      `/system/servers/${encodeURIComponent(ctx.serverId)}/assets/migrate?env=${encodeURIComponent(ctx.env)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          fromTenantId: options.from || "__public__",
+          ...(options.to ? { toTenantId: options.to } : {}),
+          ...(options.visibility ? { visibility: options.visibility } : {}),
+          ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
+          ...(options.limit ? { limit: Number(options.limit) } : {}),
+          dryRun: Boolean(options.dryRun),
+        }),
+      }
+    );
+
+    if (options.json) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+
+    const data = res.data;
+    const prefix = data.dryRun ? "[DRY RUN] " : "";
+    console.log(
+      `${prefix}Matched ${data.matched} asset(s), updated ${data.updated} (${ctx.env}).`
+    );
+    for (const item of (data.items || []).slice(0, 20)) {
+      console.log(
+        `  ${item.id}: tenant ${item.fromTenantId} -> ${item.toTenantId} | visibility ${item.fromVisibility} -> ${item.toVisibility}`
+      );
+    }
+    if ((data.items || []).length > 20) {
+      console.log(`  ...and ${data.items.length - 20} more.`);
+    }
+  } catch (error: any) {
+    console.error("✖ " + (error?.message || "Migration failed"));
+    process.exitCode = 1;
+  }
+});
+
 export { storage as storageCommand };

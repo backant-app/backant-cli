@@ -4,6 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.6] - 2026-12-13
+
+### Added
+- **`backant storage migrate`**: Added `backant storage migrate --from __public__ --to <tenantId> [--visibility public|private] [--dry-run]` to safely migrate legacy `__public__` assets to a real user tenant or `public` visibility.
+- **Updated PDF & Storage Skill References**: Documented `ctx.services.pdf.render` `32 MB` body limit / `60s` timeout and `ctx.services.pdf.parse` `includeOutline: true` support.
+
 ## [0.7.5] - 2026-12-13
 
 ### Added
