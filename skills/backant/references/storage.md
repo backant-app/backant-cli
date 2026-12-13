@@ -159,6 +159,34 @@ const pdf = await ctx.services.pdf.render({
 // pdf => { assetId, mimeType: "application/pdf", size, durationMs }
 ```
 
+## Built-in PDF Parse & Page Render (`ctx.services.pdf.parse` / `renderPage`)
+
+Extract structured text, bounding boxes, and font metadata from uploaded PDF assets, or render any page (or clipped region) to an image asset via the air-gapped PyMuPDF sidecar:
+
+```ts
+const parsed = await ctx.services.pdf.parse({
+  input: { assetId: pdfAssetId },
+  pages: "1-3", // optional: number[] or range string
+  granularity: "span", // "page" | "block" | "line" | "span" (default "block")
+  includeText: true,
+});
+// parsed => { pageCount, pages: [{ page, width, height, items: [{ text, bbox, font?, size?, bold?, italic?, color? }] }], durationMs }
+
+const pageImg = await ctx.services.pdf.renderPage({
+  input: { assetId: pdfAssetId },
+  page: 1, // 1-based
+  dpi: 150, // capped at 300
+  clip: { x: 0, y: 0, width: 300, height: 200 }, // optional PDF points
+  format: "png", // "png" | "webp" | "jpeg"
+  quality: 85, // optional 1-100
+});
+// pageImg => { assetId, mimeType, size, width, height, page, format, durationMs }
+```
+
+- Both methods accept only `{ input: { assetId } }` (tenant/env ownership and `%PDF-` magic bytes are verified before streaming to the sidecar).
+- `renderPage` always writes the rasterized image directly to storage and returns `{ assetId, ... }` with zero raw image bytes in sandbox RAM.
+- Stable error codes: `PDF_PARSER_NOT_CONFIGURED`, `PDF_PARSER_INVALID_INPUT`, `PDF_PARSER_ASSET_NOT_FOUND`, `PDF_PARSER_FORBIDDEN`, `PDF_PARSER_LIMIT_EXCEEDED`, `PDF_PARSER_BUSY`, `PDF_PARSER_TIMEOUT`, `PDF_PARSER_ABORTED`, `PDF_PARSER_PROCESSING_FAILED`.
+
 ## Built-in Image Transform (`ctx.services.image.transform` / `probe`)
 
 Raster processing uses the same air-gapped `studio-media` sidecar as audio (`sharp` / libvips). It is not `ctx.services.image.generate` (that remains the AI provider call) and it is not attached to `ctx.services.get("image")`.

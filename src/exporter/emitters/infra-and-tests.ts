@@ -172,6 +172,9 @@ CMD ["node", "dist/index.js"]
   if (arch.pdf === "gotenberg") {
     envLines.push("PDF_RENDERER_URL=http://127.0.0.1:3001");
   }
+  if (arch.services.includes("pdf-parser")) {
+    envLines.push("PDF_PARSER_URL=http://127.0.0.1:3002");
+  }
   if (arch.services.includes("media")) {
     envLines.push(
       "FFMPEG_PATH=ffmpeg",
@@ -234,6 +237,13 @@ CMD ["node", "dist/index.js"]
     dependsOn.push("      - gotenberg");
     extraServices.push(`  gotenberg:
     image: gotenberg/gotenberg:8.40.0
+    restart: unless-stopped`);
+  }
+  if (arch.services.includes("pdf-parser")) {
+    composeEnv.push("      PDF_PARSER_URL: http://pdf-parser:3000");
+    dependsOn.push("      - pdf-parser");
+    extraServices.push(`  pdf-parser:
+    image: ghcr.io/backant-app/pdf-parser-sidecar:latest
     restart: unless-stopped`);
   }
   if (arch.video === "chromium-ffmpeg-worker") {

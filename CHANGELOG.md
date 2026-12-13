@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-12-13
+
+### Added
+- **Built-in PDF Parsing & Page Rendering (`ctx.services.pdf.{parse, renderPage}`) Parity (`backant export` & AI Agent Skills)**:
+  - `backant export` now detects `ctx.services.pdf.{parse, renderPage}` (`usesPdfParser`) independently of Gotenberg (`usesPdf`), emits `src/lib/pdf-parser.ts`, adds the `pdf-parser` sidecar service to `docker-compose.yml` + `PDF_PARSER_URL` to `.env.example`, and merges `parse`/`renderPage` onto `ctx.services.pdf` when both are used.
+  - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `skills/backant/references/storage.md`, `skills/backant/references/project-definitions.md`) with `ctx.services.pdf.parse` and `ctx.services.pdf.renderPage` contracts and error codes.
+
 ## [0.7.4] - 2026-12-12
 
 ### Added

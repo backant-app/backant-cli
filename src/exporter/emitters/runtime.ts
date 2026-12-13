@@ -383,9 +383,16 @@ ${
   if (arch.storage === "s3-r2") {
     optionalImports.push(`import { createStorageAdapter } from "./lib/storage.js";`);
   }
-  if (arch.pdf === "gotenberg") {
+  if (arch.pdf === "gotenberg" && arch.services.includes("pdf-parser")) {
+    optionalImports.push(`import { createPdfService } from "./lib/pdf.js";`);
+    optionalImports.push(`import { createPdfParserService } from "./lib/pdf-parser.js";`);
+    serviceInits.push(`pdf: { ...createPdfService(assets), ...createPdfParserService(assets) }`);
+  } else if (arch.pdf === "gotenberg") {
     optionalImports.push(`import { createPdfService } from "./lib/pdf.js";`);
     serviceInits.push(`pdf: createPdfService(assets)`);
+  } else if (arch.services.includes("pdf-parser")) {
+    optionalImports.push(`import { createPdfParserService } from "./lib/pdf-parser.js";`);
+    serviceInits.push(`pdf: createPdfParserService(assets)`);
   }
   if (arch.services.includes("media")) {
     optionalImports.push(`import { createMediaService } from "./lib/media.js";`);

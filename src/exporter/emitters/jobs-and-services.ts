@@ -259,6 +259,97 @@ export function createStorageAdapter() {
     });
   }
 
+  if (arch.services.includes("pdf-parser")) {
+    files.push({
+      path: "src/lib/pdf-parser.ts",
+      content: `export function createPdfParserService(assets?: {
+  getBuffer?: (assetId: string) => Promise<{ buffer: Buffer; mimeType?: string; filename?: string }>;
+  create?: (opts: { buffer: Buffer; filename: string; mimeType?: string }) => Promise<{ id: string; size?: number }>;
+}) {
+  const baseUrl = (process.env.PDF_PARSER_URL || "http://pdf-parser:3000").replace(/\\/$/, "");
+
+  const parse = async (opts: {
+    input: { assetId: string };
+    pages?: number[] | string;
+    granularity?: "page" | "block" | "line" | "span";
+    includeText?: boolean;
+  }) => {
+    if (!assets?.getBuffer) throw new Error("Storage is required for pdf.parse");
+    const started = Date.now();
+    const loaded = await assets.getBuffer(opts.input.assetId);
+    const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+    const form = new FormData();
+    form.append("file", new Blob([buf], { type: "application/pdf" }), loaded.filename || "input.pdf");
+    form.append(
+      "spec",
+      JSON.stringify({
+        granularity: opts.granularity ?? "block",
+        includeText: opts.includeText !== false,
+        ...(opts.pages !== undefined ? { pages: opts.pages } : {}),
+      })
+    );
+    const res = await fetch(\`\${baseUrl}/v1/pdf/parse\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF parse failed (HTTP \${res.status})\`);
+    const data = (await res.json()) as { pageCount: number; pages: unknown[] };
+    return {
+      pageCount: data.pageCount,
+      pages: data.pages,
+      durationMs: Date.now() - started,
+    };
+  };
+
+  const renderPage = async (opts: {
+    input: { assetId: string };
+    page: number;
+    dpi?: number;
+    clip?: { x: number; y: number; width: number; height: number };
+    format?: "png" | "webp" | "jpeg";
+    quality?: number;
+    output?: { filename?: string };
+  }) => {
+    if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for pdf.renderPage");
+    const started = Date.now();
+    const loaded = await assets.getBuffer(opts.input.assetId);
+    const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+    const format = opts.format ?? "png";
+    const form = new FormData();
+    form.append("file", new Blob([buf], { type: "application/pdf" }), loaded.filename || "input.pdf");
+    form.append(
+      "spec",
+      JSON.stringify({
+        page: opts.page,
+        dpi: opts.dpi ?? 150,
+        format,
+        ...(opts.quality !== undefined ? { quality: opts.quality } : {}),
+        ...(opts.clip ? { clip: opts.clip } : {}),
+      })
+    );
+    const res = await fetch(\`\${baseUrl}/v1/pdf/render-page\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF renderPage failed (HTTP \${res.status})\`);
+    const outBuf = Buffer.from(await res.arrayBuffer());
+    const width = Number(res.headers.get("x-image-width") || 0);
+    const height = Number(res.headers.get("x-image-height") || 0);
+    const mimeType = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png";
+    const filename = opts.output?.filename || \`page-\${opts.page}.\${format === "jpeg" ? "jpg" : format}\`;
+    const saved = await assets.create({ buffer: outBuf, filename, mimeType });
+    return {
+      assetId: saved.id,
+      mimeType,
+      size: outBuf.length,
+      width,
+      height,
+      page: opts.page,
+      format,
+      durationMs: Date.now() - started,
+    };
+  };
+
+  return { parse, renderPage };
+}
+`,
+    });
+  }
+
   if (arch.services.includes("llm")) {
     files.push({
       path: "src/lib/llm.ts",

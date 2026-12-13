@@ -8,6 +8,7 @@ export interface ProjectCapabilities {
   usesJobs: boolean;
   usesAssets: boolean;
   usesPdf: boolean;
+  usesPdfParser: boolean;
   usesMedia: boolean;
   usesStt: boolean;
   usesLlm: boolean;

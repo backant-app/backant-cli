@@ -149,6 +149,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesJobs = (snapshot.jobs?.length ?? 0) > 0;
   let usesAssets = Boolean((snapshot.assets as any)?.enabled);
   let usesPdf = Boolean(svcCfg.pdf?.enabled);
+  let usesPdfParser = false;
   let usesMedia = Boolean(svcCfg.media?.enabled);
   let usesStt = Boolean(svcCfg.stt?.enabled);
   let usesLlm = Boolean(svcCfg.llm?.enabled);
@@ -168,7 +169,11 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
 
     if (/\bctx\.jobs\./.test(entry.code)) usesJobs = true;
     if (/\bctx\.assets\./.test(entry.code)) usesAssets = true;
-    if (/\bctx\.services\.pdf\b/.test(entry.code)) usesPdf = true;
+    if (/\bctx\.services\.pdf\.(render|export)\b/.test(entry.code)) usesPdf = true;
+    if (/\bctx\.services\.pdf\.(parse|renderPage)\b/.test(entry.code)) {
+      usesPdfParser = true;
+      usesAssets = true;
+    }
     if (/\bctx\.services\.media\b/.test(entry.code)) {
       usesMedia = true;
       usesAssets = true;
@@ -260,6 +265,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesJobs,
       usesAssets,
       usesPdf,
+      usesPdfParser,
       usesMedia,
       usesStt,
       usesLlm,
@@ -297,6 +303,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   if (c.usesAlignment) services.push("alignment");
   if (c.usesVideo) services.push("video");
   if (c.usesPdf) services.push("pdf");
+  if (c.usesPdfParser) services.push("pdf-parser");
   if (c.usesMedia) services.push("media");
   if (c.usesStt) services.push("stt");
 
