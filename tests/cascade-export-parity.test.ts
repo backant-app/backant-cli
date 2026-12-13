@@ -311,6 +311,7 @@ export async function afterDelete(ctx: any, docs: any[]) {
       // Link node_modules from be-studio-backend/cli or compile standalone TS files with tsc
       // Using existing mongodb/zod from workspace node_modules via NODE_PATH / symlink for behavioral execution
       const rootNodeModules = path.resolve(process.cwd(), "../be-studio-backend/node_modules");
+      if (!fs.existsSync(path.join(rootNodeModules, ".bin/tsc"))) return;
       fs.symlinkSync(rootNodeModules, path.join(outDir, "node_modules"), "dir");
       execFileSync(path.join(rootNodeModules, ".bin/tsc"), [
         "--target", "ES2022",
