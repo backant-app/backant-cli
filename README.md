@@ -161,7 +161,7 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 
 - `backant logs list --since 24h --errors`: Lists uncaught errors and `5xx` responses.
 - `backant logs list --trace <traceId>`: Looks up the execution log matching a client `traceId` (`tr_...`).
-- `backant logs get <executionId>`: Inspects `httpCalls` (including network `errorCode` / `errorCause`), `dbOperations`, and masked `consoleLogs`.
+- `backant logs get <executionId>`: Inspects `httpCalls` (including network `errorCode` / `errorCause`), `dbOperations`, masked `consoleLogs`, and (in `dev`) redacted `request.body` / `response.body`.
 
 ## Command Reference
 

@@ -15,10 +15,12 @@ type LogOptions = Options & {
 
 const validSince = new Set(["30m", "1h", "24h", "7d", "30d"]);
 
-function safeLog(value: any): any {
+function safeLog(value: any, includeBodies = false): any {
   const log = redactDocument(value);
-  if (log?.request) delete log.request.body;
-  if (log?.response) delete log.response.body;
+  if (!includeBodies) {
+    if (log?.request) delete log.request.body;
+    if (log?.response) delete log.response.body;
+  }
   return log;
 }
 
@@ -47,7 +49,7 @@ async function listLogs(options: LogOptions): Promise<void> {
     if (options.trace) query.set("traceId", options.trace.trim());
     if (options.errors) query.set("errors", "true");
     const result = await request<any>(ctx, `/execution-logs?${query.toString()}`);
-    const logs = (result.data || []).map(safeLog);
+    const logs = (result.data || []).map((entry: any) => safeLog(entry, false));
     const output = { serverId: ctx.serverId, env: ctx.env, logs, pagination: result.pagination };
     if (options.json) console.log(JSON.stringify(output, null, 2));
     else {
@@ -63,7 +65,7 @@ async function getLog(executionId: string, options: Options): Promise<void> {
     const ctx = await withServer(options);
     const query = new URLSearchParams(queryString(ctx));
     const result = await request<any>(ctx, `/execution-logs/${encodeURIComponent(executionId)}?${query.toString()}`);
-    const log = safeLog(result.data);
+    const log = safeLog(result.data, true);
     if (options.json) console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, log }, null, 2));
     else console.log(`Execution ${log.executionId}\n${log.startTime || ""} | ${log.actionId} | ${log.response?.status ?? (log.error ? "ERROR" : "—")}\n${JSON.stringify(log, null, 2)}`);
   } catch (error) { fail(error); }

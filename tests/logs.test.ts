@@ -19,8 +19,14 @@ describe("logs CLI commands", () => {
     while (temporary.length) cleanupTempDir(temporary.pop()!);
   });
 
-  it("uses the selected server/environment for list and scoped get", async () => {
-    const log = { executionId: "exec-123", actionId: "action-1", startTime: "2026-11-28T10:00:00.000Z", request: { method: "POST", path: "/hello" }, response: { status: 200 } };
+  it("uses the selected server/environment for list and scoped get, keeping bodies out of list and redacted in get", async () => {
+    const log = {
+      executionId: "exec-123",
+      actionId: "action-1",
+      startTime: "2026-11-28T10:00:00.000Z",
+      request: { method: "POST", path: "/hello", body: { density: "high", password: "secret" } },
+      response: { status: 200, body: { segmentCount: 3, token: "secret-token" } },
+    };
     const server = await startMockServer((req, res) => {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ success: true, data: req.url?.includes("exec-123") ? log : [log], pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1 } }));
@@ -34,6 +40,8 @@ describe("logs CLI commands", () => {
     const listed = await execFileAsync("node", [bin, "logs", "list", "--since", "1h", ...shared], { env, encoding: "utf8" });
     const listJson = JSON.parse(listed.stdout);
     assert.equal(listJson.logs[0].executionId, "exec-123");
+    assert.equal(listJson.logs[0].request.body, undefined);
+    assert.equal(listJson.logs[0].response.body, undefined);
     assert.match(server.requests[0].url, /since=1h/);
     assert.match(server.requests[0].url, /serverId=server-test-123/);
     assert.match(server.requests[0].url, /env=dev/);
@@ -45,7 +53,10 @@ describe("logs CLI commands", () => {
     assert.match(server.requests[1].url, /traceId=tr_5191c4e08c0002ba/);
 
     const fetched = await execFileAsync("node", [bin, "logs", "get", "exec-123", ...shared], { env, encoding: "utf8" });
-    assert.equal(JSON.parse(fetched.stdout).log.executionId, "exec-123");
+    const getJson = JSON.parse(fetched.stdout);
+    assert.equal(getJson.log.executionId, "exec-123");
+    assert.deepEqual(getJson.log.request.body, { density: "high", password: "[REDACTED]" });
+    assert.deepEqual(getJson.log.response.body, { segmentCount: 3, token: "[REDACTED]" });
     assert.match(server.requests[2].url, /execution-logs\/exec-123\?serverId=server-test-123/);
   });
 });
