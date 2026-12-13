@@ -39,6 +39,9 @@ const requiredFiles = [
   "skills/backant/references/project-definitions.md",
   "skills/backant/references/auth-and-email.md",
   "skills/backant/references/storage.md",
+  ...Object.values(packageJson.dependencies || {})
+    .filter((v) => typeof v === "string" && v.startsWith("file:"))
+    .map((v) => v.slice("file:".length)),
 ];
 const missingFiles = requiredFiles.filter((file) => !packedFiles.has(file));
 
