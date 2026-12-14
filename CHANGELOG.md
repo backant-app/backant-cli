@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.12] - 2026-12-14
+
+### Improved
+- **`backant secrets --help` & `ensure` Discoverability**: Added clear descriptions to all `secrets` subcommands (`list`, `set`, `link`, `ensure`, `unset`), documented `backant secrets ensure <KEY> --env <env>` as the recommended interactive/agent workflow in `--help` and `secrets list` output, and updated BYOP email setup guidance in `backant auth email configure` to recommend `secrets ensure`.
+
 ## [0.7.11] - 2026-12-13
 
 ### Added

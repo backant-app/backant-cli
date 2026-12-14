@@ -302,7 +302,7 @@ auth.command("email").description("Configure application auth email delivery")
       project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
       if (options.magicLink === true) project.applicationAuth.magicLinkEnabled = true;
       writeConfig(project);
-      console.log(options.provider + " email configured (BYOP). Set credentials with backant secrets set; run validate and push.");
+      console.log(options.provider + " email configured (BYOP). Configure credentials with backant secrets ensure <KEY>; run validate and push.");
       if (options.provider === "ses") {
         console.log("Required secrets: EMAIL_SES_ACCESS_KEY_ID, EMAIL_SES_SECRET_ACCESS_KEY");
       } else if (options.provider === "resend") {
