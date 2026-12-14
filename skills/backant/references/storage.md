@@ -9,7 +9,7 @@ Backant includes **zero-config built-in object storage** backed by Cloudflare R2
 - **Auth vs No-Auth Upload Rule (CRITICAL):**
   - `auth.storage.*` (`/:serverId/:env/storage/*`) **requires an active Application Auth user session (`auth.login()`)** or Platform Owner JWT — unauthenticated browser calls fail with **`401 Authentication required for storage operation`**.
   - If the app **uses Application Auth** (users log in): use `auth.storage.upload(file)` from `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (supports up to 1 GB multipart).
-  - If the app has **NO login / Application Auth is disabled** (single-user or public tool): **DO NOT** call `auth.storage.*` directly from the browser. Instead, create a backend Action that calls `ctx.assets.getUploadUrl(...)`, have the browser `PUT` the file directly to `ticket.uploadUrl` (up to 100 MB, no Backant token needed), and then call another Action (or `ctx.assets.completeUpload(ticket.uploadId)`) to finalize the asset.
+  - If the app has **NO login / Application Auth is disabled** (single-user or public tool): **DO NOT** call `auth.storage.*` directly from the browser. Instead, create a backend Action that calls `ctx.assets.getUploadUrl(...)`, have the browser `PUT` the file directly to `ticket.uploadUrl` (up to 500 MB, no Backant token needed), and then call another Action (or `ctx.assets.completeUpload(ticket.uploadId)`) to finalize the asset.
 - Always use `@backant-app/auth-sdk` (`>= 0.2.0`) on the frontend (`auth.storage.*`) for authenticated apps, `ctx.assets.*` in Backant actions/flows/jobs, or `backant storage` in the CLI.
 
 ## How Direct Frontend-to-R2 Uploads Work (3 Steps)
@@ -88,7 +88,7 @@ const files = await ctx.assets.list({ type: "image", limit: 20 });
 await ctx.assets.delete(saved.id);
 ```
 
-> **Binary Upload Rule:** Never send PDF, audio, video, or image files as base64 inside `application/json` (capped at `5 MB` → `413 PAYLOAD_TOO_LARGE`). Always use `multipart/form-data` (up to `25 MB`/file) or direct R2 presigned/multipart uploads (`100 MB` single PUT / `1 GB` multipart).
+> **Binary Upload Rule:** Never send PDF, audio, video, or image files as base64 inside `application/json` (capped at `5 MB` → `413 PAYLOAD_TOO_LARGE`). Always use `multipart/form-data` (up to `25 MB`/file) or direct R2 presigned/multipart uploads (`500 MB` single PUT / `1 GB` multipart).
 
 Custom HTTP routes also support `multipart/form-data` uploads up to 25 MB per file (50 MB total, 5 files max by default):
 
