@@ -4,6 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.13] - 2026-12-15
+
+### Added
+- **Out-of-the-Box Google OAuth & Multi-Origin Redirects**: Added `backant auth oauth enable|disable` (with `--allowed-redirect-urls` for preview + prod origins and zero-config managed Google OAuth by default).
+- **Zero-Friction BYOP Email & Multi-Key Secret Flow**: `backant auth email configure` and `backant push` automatically check required provider/OAuth secrets, print a single `/connect/secret?...&keys=...` link, and wait for browser confirmation; added `backant auth email test` for live delivery verification.
+
 ## [0.7.12] - 2026-12-14
 
 ### Improved

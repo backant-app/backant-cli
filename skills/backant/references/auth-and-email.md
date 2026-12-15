@@ -27,7 +27,7 @@ When linked to a server, `backant auth email configure` and `backant push` autom
 
 ```sh
 # Zero-config Google Login (uses Backant's managed Google OAuth app; no Google Cloud setup needed)
-backant auth oauth enable google --redirect-base-url https://app.example.com
+backant auth oauth enable google --redirect-base-url https://app.example.com --allowed-redirect-urls https://dev.app.pages.dev,https://app.example.com
 
 # Custom Google or GitHub OAuth (prompts via /connect/secret for GOOGLE_OAUTH_CLIENT_SECRET / GITHUB_OAUTH_CLIENT_SECRET)
 backant auth oauth enable google --client-id <google-client-id> --redirect-base-url https://app.example.com

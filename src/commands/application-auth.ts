@@ -498,8 +498,9 @@ withServerTargetOptions(
     .description("Enable Google (managed out-of-the-box by default, or custom with --client-id) or GitHub OAuth")
     .option("--client-id <id>", "Custom OAuth client ID (optional for google; required for github)")
     .option("--redirect-base-url <url>", "Frontend HTTPS base URL for /oauth/callback (optional if email publicBaseUrl is set)")
+    .option("--allowed-redirect-urls <urls>", "Comma-separated additional allowlisted frontend URLs (e.g. preview + prod)")
     .option("--no-wait", "Print the dashboard link for custom client secret and exit without waiting")
-).action(async (provider: string, options: { clientId?: string; redirectBaseUrl?: string; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+).action(async (provider: string, options: { clientId?: string; redirectBaseUrl?: string; allowedRedirectUrls?: string; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
   try {
     if (provider !== "google" && provider !== "github") {
       throw new Error("Provider must be google or github.");
@@ -510,7 +511,7 @@ withServerTargetOptions(
     let normalizedRedirect: string | undefined;
     if (options.redirectBaseUrl) {
       const parsed = new URL(options.redirectBaseUrl);
-      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") {
+      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
         throw new Error("Redirect base URL must use HTTPS.");
       }
       normalizedRedirect = parsed.toString().replace(/\/$/, "");
@@ -518,6 +519,17 @@ withServerTargetOptions(
 
     const oauth = { ...(project.applicationAuth.oauth || {}) };
     if (normalizedRedirect) oauth.redirectBaseUrl = normalizedRedirect;
+    if (options.allowedRedirectUrls) {
+      const parsedAllowed: string[] = [];
+      for (const raw of csv(options.allowedRedirectUrls)) {
+        const parsed = new URL(raw);
+        if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+          throw new Error("Allowed redirect URLs must use HTTPS (except localhost).");
+        }
+        if (!parsedAllowed.includes(parsed.origin)) parsedAllowed.push(parsed.origin);
+      }
+      if (parsedAllowed.length > 0) oauth.allowedRedirectBaseUrls = parsedAllowed;
+    }
 
     const customClientId = options.clientId?.trim();
     if (provider === "github" && !customClientId) {
