@@ -298,6 +298,10 @@ interface BackantServices {
       encoding: "utf8" | "base64";
       durationMs: number;
     }>;
+    readEntries(input: { input: { assetId: string }; entries: string[]; encoding?: "utf8" | "base64" }): Promise<{
+      entries: Array<{ entry: string; content: string; size: number; encoding: "utf8" | "base64" }>;
+      durationMs: number;
+    }>;
     patchEntries(input: {
       input: { assetId: string };
       patches?: Array<{ entry: string; content: string | BackantBinaryLike; encoding?: "utf8" | "base64" }>;

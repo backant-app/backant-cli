@@ -217,6 +217,8 @@ Inspect or patch individual entries inside ZIP/OOXML assets (`.pptx`, `.docx`, `
 ```ts
 const { entries } = await ctx.services.archive.listEntries({ input: { assetId: pptxId } });
 const slideXml = await ctx.services.archive.readEntry({ input: { assetId: pptxId }, entry: "ppt/slides/slide14.xml" });
+// Or read multiple entries in a single download pass:
+const batch = await ctx.services.archive.readEntries({ input: { assetId: pptxId }, entries: ["ppt/slides/slide1.xml", "ppt/slides/slide2.xml"] });
 
 const tree = await ctx.services.xml.parse(slideXml.content); // preserveOrder: true by default
 const updatedXml = await ctx.services.xml.stringify(tree);

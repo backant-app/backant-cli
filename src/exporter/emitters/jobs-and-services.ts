@@ -503,6 +503,34 @@ export function createArchiveService(assets?: { getBuffer?: (id: string) => Prom
       const buf = Buffer.concat(chunks);
       return { entry: opts.entry, content: buf.toString(enc), size: buf.length, encoding: enc, durationMs: Date.now() - started };
     },
+    async readEntries(opts: { input: { assetId: string }; entries: string[]; encoding?: "utf8" | "base64" }) {
+      if (!assets?.getBuffer) throw new Error("Storage is required for archive.readEntries");
+      const started = Date.now();
+      const enc = opts.encoding ?? "utf8";
+      const loaded = await assets.getBuffer(opts.input.assetId);
+      const zf = await openFromBuffer(Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer));
+      const targetSet = new Set(opts.entries);
+      const byName = new Map<string, { entry: string; content: string; size: number; encoding: "utf8" | "base64" }>();
+      await new Promise<void>((resolve, reject) => {
+        zf.on("error", reject);
+        zf.on("end", resolve);
+        zf.on("entry", async (e: yauzl.Entry) => {
+          try {
+            if (targetSet.has(e.fileName) && !/\\/$/.test(e.fileName)) {
+              const stream = await new Promise<NodeJS.ReadableStream>((res, rej) => zf.openReadStream(e, (err, s) => (err || !s ? rej(err) : res(s))));
+              const chunks: Buffer[] = [];
+              for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+              const buf = Buffer.concat(chunks);
+              byName.set(e.fileName, { entry: e.fileName, content: buf.toString(enc), size: buf.length, encoding: enc });
+              if (byName.size === targetSet.size) { resolve(); return; }
+            }
+            zf.readEntry();
+          } catch (err) { reject(err); }
+        });
+        zf.readEntry();
+      });
+      return { entries: opts.entries.map((name) => byName.get(name)!).filter(Boolean), durationMs: Date.now() - started };
+    },
     async patchEntries(opts: { input: { assetId: string }; patches?: Array<{ entry: string; content: string | Buffer; encoding?: "utf8" | "base64" }>; deleteEntries?: string[]; saveAsAsset?: true | { filename?: string; mimeType?: string } }) {
       if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for archive.patchEntries");
       const started = Date.now();
@@ -527,7 +555,7 @@ export function createArchiveService(assets?: { getBuffer?: (id: string) => Prom
             const s = await new Promise<NodeJS.ReadableStream>((res, rej) => zf.openReadStream(e, (err, st) => (err || !st ? rej(err) : res(st))));
             const chunks: Buffer[] = [];
             for await (const c of s) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
-            out.addBuffer(Buffer.concat(chunks), e.fileName, { compress: e.compressionMethod !== 0 });
+            out.addBuffer(Buffer.concat(chunks), e.fileName, { compress: true });
             zf.readEntry();
           } catch (err) { reject(err); }
         });
