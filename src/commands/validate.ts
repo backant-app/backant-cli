@@ -17,6 +17,7 @@ import {
   type SandboxUnitKind,
 } from "@backant-app/sandbox-compiler";
 import { isCanonical } from "../utils/format-utils.js";
+import { generateProjectTypes, runProjectTypeCheck } from "../lib/typegen.js";
 import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
 import {
   CONTRACT_V2_DIAGNOSTIC_UNTIL,
@@ -347,7 +348,37 @@ function validateActionFile(
     return false;
   }
 
+  checkRuntimePitfalls(content, actionPath, ctx);
+
   return true;
+}
+
+function checkRuntimePitfalls(
+  code: string,
+  filePath: string,
+  ctx: ValidationContext
+): void {
+  if (/\bctx\.assets\.getSignedUrl\s*\([^)]*\{[^}]*\bexpiresIn\s*:/.test(code)) {
+    addError(
+      ctx,
+      filePath,
+      "ctx.assets.getSignedUrl() expects `{ expiresInSeconds }`, not `expiresIn`."
+    );
+  }
+  if (/\bctx\.assets\.getSignedUrl\b/.test(code) && /\.signedUrl\b/.test(code)) {
+    addError(
+      ctx,
+      filePath,
+      "ctx.assets.getSignedUrl() returns `{ url, expiresAt, mode } | null`, not `.signedUrl`."
+    );
+  }
+  if (/\bctx\.models\./.test(code) && /\._id\b/.test(code)) {
+    addError(
+      ctx,
+      filePath,
+      "Backant models return `id` (string), never `_id` (e.g. use `created.data.id`)."
+    );
+  }
 }
 
 function validateConfigFile(
@@ -476,29 +507,20 @@ function validateTypeScript(
   projectRoot: string,
   ctx: ValidationContext
 ): void {
+  if (resolveProjectConfigPath(projectRoot)) {
+    try {
+      generateProjectTypes(projectRoot);
+    } catch {
+      // ignore if project config/models unreadable
+    }
+  }
   if (!fs.existsSync(path.join(projectRoot, "tsconfig.json"))) {
     return;
   }
 
-  try {
-    // Try tsc --noEmit for syntax checking
-    execSync("tsc --noEmit", {
-      cwd: projectRoot,
-      stdio: "pipe",
-      encoding: "utf-8",
-    });
-  } catch (error: any) {
-    const errorMessage = error.message?.toString() || "";
-    if (
-      errorMessage.includes("command not found") ||
-      errorMessage.includes("ENOENT")
-    ) {
-      console.warn("⚠ TypeScript not available, skipping type check");
-    } else {
-      const errorOutput =
-        error.stdout?.toString() || error.stderr?.toString() || error.message;
-      addError(ctx, "typescript", `TypeScript compilation error:\n${errorOutput}`);
-    }
+  const diagnostics = runProjectTypeCheck(projectRoot);
+  if (diagnostics.length > 0) {
+    addError(ctx, "typescript", `TypeScript compilation error:\n${diagnostics.join("\n")}`);
   }
 }
 

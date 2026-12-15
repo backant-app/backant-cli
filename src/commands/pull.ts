@@ -16,6 +16,7 @@ import {
   canonicalizeSnapshot,
 } from "../utils/format-utils.js";
 import { handleApiErrorResponse, type BackantApiError } from "../utils/api-client.js";
+import { generateProjectTypes } from "../lib/typegen.js";
 
 interface PullResponse {
   success: boolean;
@@ -302,6 +303,11 @@ export async function pullCommand(
     .relative(projectRoot, snapshotPath)
     .replace(/\\/g, "/");
   console.log(`✔ Snapshot updated: ${relativePath}`);
+  try {
+    generateProjectTypes(projectRoot);
+  } catch {
+    // Non-fatal if models/jobs are malformed during pull
+  }
 
   try {
     registerLocalProject(projectRoot, {

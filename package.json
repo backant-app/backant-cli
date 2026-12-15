@@ -1,6 +1,6 @@
 {
   "name": "backant-cli",
-  "version": "0.7.14",
+  "version": "0.7.15",
   "description": "Official CLI and Model Context Protocol (MCP) server for Backant — Build with Backant. Own your backend.",
   "license": "MIT",
   "mcpName": "io.github.backant-app/backant-cli",
@@ -49,11 +49,11 @@
   },
   "dependencies": {
     "@backant-app/sandbox-compiler": "^0.1.0",
-    "commander": "^12.0.0"
+    "commander": "^12.0.0",
+    "typescript": "^5.4.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.4.0"
+    "ts-node": "^10.9.2"
   }
 }

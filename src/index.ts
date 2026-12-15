@@ -13,7 +13,9 @@ import { applicationAuthCommand } from "./commands/application-auth.js";
 import { secretsCommand } from "./commands/secrets.js";
 import { skillCommand } from "./commands/skill.js";
 import { whoamiCommand } from "./commands/whoami.js";
+import path from "path";
 import { statusCommand } from "./commands/status.js";
+import { generateProjectTypes } from "./lib/typegen.js";
 import { uiCommand } from "./commands/ui.js";
 import { upgradeCommand } from "./commands/upgrade.js";
 import { accountsCommand } from "./commands/accounts.js";
@@ -146,6 +148,15 @@ program.addCommand(overviewCommand);
 program.addCommand(useCommand);
 program.addCommand(projectsCommand);
 program.addCommand(statusCommand);
+program
+  .command("types")
+  .description("Generate .bestudio/backant.d.ts and tsconfig.json from project models and jobs")
+  .action(() => {
+    const res = generateProjectTypes(process.cwd());
+    console.log(
+      `✔ Generated ${path.relative(process.cwd(), res.dtsPath)} (${res.modelCount} model(s), ${res.jobCount} job(s))${res.tsconfigCreated ? " + tsconfig.json" : ""}`
+    );
+  });
 program.addCommand(uiCommand);
 program.addCommand(upgradeCommand);
 program.addCommand(reportCommand);

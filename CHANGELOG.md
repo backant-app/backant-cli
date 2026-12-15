@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.15] - 2026-12-15
+
+### Added
+- **Typed `BackantContext` Generation (`backant types` & `.bestudio/backant.d.ts`)**:
+  - `backant init`, `backant pull`, `backant validate`, and the new `backant types` command generate `.bestudio/backant.d.ts` (and `tsconfig.json` if missing) from `models/*/model.json` and `jobs/*/job.json`, typing `ctx.models`, `ctx.assets`, `ctx.services`, `ctx.jobs`, and `ctx.req`.
+  - `backant validate` now runs programmatic TypeScript checking (`typescript` compiler API) plus static pitfall guards catching `_id` on model results, `expiresIn` instead of `expiresInSeconds`, and `.signedUrl` instead of `.url` on `ctx.assets.getSignedUrl`.
+  - Updated `skills/backant/references/project-definitions.md` to explicitly document `id` vs `_id`, `id` vs `assetId`, and `getSignedUrl` contracts.
+
 ## [0.7.14] - 2026-12-15
 
 ### Added

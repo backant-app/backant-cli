@@ -48,9 +48,9 @@ In Route actions (`ctx.models.<Model>`), Flow actions (`ctx.models.<Model>`), an
 - `findOne(query, options?)` → `Promise<any | null>`
 - `findOneById(id)` → `Promise<any | null>`
 - `count(query?)` → `Promise<number>`
-- `create(data)` → `Promise<{ success: boolean, data?: any, error?: string, validation?: ... }>`
-- `createMany(items)` → `Promise<{ success: boolean, data?: any[], errors?: Array<{ index, error }> }>`
-- `updateOne(query, update)` → `Promise<{ success: boolean, data?: any, error?: string, validation?: ..., count?: number }>`
+- `create(data)` → `Promise<{ success: boolean, data?: { id: string, [key: string]: any }, error?: string, validation?: ... }>`
+- `createMany(items)` → `Promise<{ success: boolean, data?: Array<{ id: string, [key: string]: any }>, errors?: Array<{ index, error }> }>`
+- `updateOne(query, update)` → `Promise<{ success: boolean, data?: { id: string, [key: string]: any }, error?: string, validation?: ..., count?: number }>`
 - `updateMany(query, update)` → `Promise<{ success: boolean, error?: string, validation?: ..., count?: number }>`
 - `delete(query, opts?)` / `deleteOne(query, opts?)` → `Promise<{ success: boolean, error?: string, cascadeJobId?: string }>` (`opts`: `{ force?: boolean, asyncCascade?: boolean }`)
 - `deleteMany(query, opts?)` → `Promise<{ success: boolean, error?: string, count?: number, cascadeJobId?: string }>`
@@ -61,6 +61,7 @@ Important runtime rules:
 - `updateOne(query, update)` and `updateMany(query, update)` accept a **plain partial object** (e.g. `{ status: "approved" }`) or MongoDB update operators (`{ $set: { status: "approved" } }`).
 - `createdAt` and `updatedAt` are **server-managed** (`updatedAt` is overwritten with the server's `new Date()` on every update). Always check `result.success` to verify an operation succeeded — never compare `result.data.updatedAt` against a client-computed timestamp.
 - Write/delete methods return a `{ success, data?, error?, count? }` envelope, whereas `find`/`findOne`/`findOneById` return the model data object(s) directly.
+- **Generated Types & Common Pitfalls (`.bestudio/backant.d.ts`):** Run `backant types` (auto-run by `init`, `pull`, `validate`) to generate `.bestudio/backant.d.ts` + `tsconfig.json` and type handlers as `export default async function (ctx: BackantContext)`. Always use `id` (`created.data.id`, **never `_id`**) on models; `ctx.assets.create()` returns `{ id }` while `ctx.services.*` return `{ assetId }`; `ctx.assets.getSignedUrl(id, { expiresInSeconds })` returns `{ url, expiresAt, mode } | null` (**not** `expiresIn` or `signedUrl`).
 - `ModelQueryPolicy` exposes strictly these 11 typed CRUD methods (`aggregate()`, `distinct()`, `$where`, `$function`, and `$expr` are intentionally excluded) with no arbitrary `find()` or `createMany()` row caps (respects MongoDB's physical `16 MB` BSON single-document ceiling and `maxFilterDepth <= 64` stack-overflow guard), while enforcing strict query/update operator allowlists, prototype-key stripping, and linear-time PCRE2+RE2 safe `$regex` patterns (`i`/`m`/`s` flags only, no nested quantifiers `(a+)+`, no lookarounds/backreferences, and no multiple unbounded `.*` wildcards -> `400 UNSAFE_REGEX_PATTERN`).
 
 ## Flows (`flows/<flow-id>/flow.json`)

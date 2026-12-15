@@ -15,6 +15,7 @@ import {
 import { resolveProjectConnection } from "../utils/accounts-store.js";
 import { handleApiErrorResponse } from "../utils/api-client.js";
 import { resolveProjectConfigPath } from "../utils/project-config.js";
+import { generateProjectTypes } from "../lib/typegen.js";
 
 export const BACKANT_AGENTS_START = "<!-- BEGIN BACKANT INSTRUCTIONS -->";
 export const BACKANT_AGENTS_END = "<!-- END BACKANT INSTRUCTIONS -->";
@@ -132,7 +133,7 @@ function scaffoldSaasTemplate(target: string): void {
   );
   writeFileIfMissing(
     path.join(listDir, "action.ts"),
-    `export default async function (ctx) {
+    `export default async function (ctx: BackantContext) {
   const tasks = await ctx.models.Task.find({}, { sort: { createdAt: -1 }, limit: 50 });
   return { tasks };
 }
@@ -156,7 +157,7 @@ function scaffoldSaasTemplate(target: string): void {
   );
   writeFileIfMissing(
     path.join(createDir, "action.ts"),
-    `export default async function (ctx) {
+    `export default async function (ctx: BackantContext) {
   const title = String(ctx.req.body?.title || "").trim();
   if (!title) {
     return ctx.json({ error: "title is required" }, 400);
@@ -226,7 +227,7 @@ export function initializeProject(
 
   writeFileIfMissing(
     path.join(helloRouteDir, "action.ts"),
-    `export default async function (ctx) {
+    `export default async function (ctx: BackantContext) {
   return { hello: "world", env: ctx.env };
 }
 `
@@ -244,6 +245,7 @@ export function initializeProject(
 
   ensureBackantAgentsSection(path.join(target, "AGENTS.md"));
   installProjectSkills(target, { onlyCreateMissing: true });
+  generateProjectTypes(target);
 
   return target;
 }
