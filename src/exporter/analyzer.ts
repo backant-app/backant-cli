@@ -150,6 +150,9 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesAssets = Boolean((snapshot.assets as any)?.enabled);
   let usesPdf = Boolean(svcCfg.pdf?.enabled);
   let usesPdfParser = false;
+  let usesArchive = false;
+  let usesXml = false;
+  let usesOffice = false;
   let usesMedia = Boolean(svcCfg.media?.enabled);
   let usesStt = Boolean(svcCfg.stt?.enabled);
   let usesLlm = Boolean(svcCfg.llm?.enabled);
@@ -170,8 +173,17 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     if (/\bctx\.jobs\./.test(entry.code)) usesJobs = true;
     if (/\bctx\.assets\./.test(entry.code)) usesAssets = true;
     if (/\bctx\.services\.pdf\.(render|export)\b/.test(entry.code)) usesPdf = true;
-    if (/\bctx\.services\.pdf\.(parse|renderPage)\b/.test(entry.code)) {
+    if (/\bctx\.services\.pdf\.(parse|renderPage|merge|replacePages|deletePages|reorderPages)\b/.test(entry.code)) {
       usesPdfParser = true;
+      usesAssets = true;
+    }
+    if (/\bctx\.services\.archive\b/.test(entry.code)) {
+      usesArchive = true;
+      usesAssets = true;
+    }
+    if (/\bctx\.services\.xml\b/.test(entry.code)) usesXml = true;
+    if (/\bctx\.services\.office\b/.test(entry.code)) {
+      usesOffice = true;
       usesAssets = true;
     }
     if (/\bctx\.services\.media\b/.test(entry.code)) {
@@ -266,6 +278,9 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesAssets,
       usesPdf,
       usesPdfParser,
+      usesArchive,
+      usesXml,
+      usesOffice,
       usesMedia,
       usesStt,
       usesLlm,
@@ -304,6 +319,9 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   if (c.usesVideo) services.push("video");
   if (c.usesPdf) services.push("pdf");
   if (c.usesPdfParser) services.push("pdf-parser");
+  if (c.usesArchive) services.push("archive");
+  if (c.usesXml) services.push("xml");
+  if (c.usesOffice) services.push("office");
   if (c.usesMedia) services.push("media");
   if (c.usesStt) services.push("stt");
 

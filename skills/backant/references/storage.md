@@ -187,6 +187,66 @@ const pageImg = await ctx.services.pdf.renderPage({
 - `renderPage` always writes the rasterized image directly to storage and returns `{ assetId, ... }` with zero raw image bytes in sandbox RAM.
 - Stable error codes: `PDF_PARSER_NOT_CONFIGURED`, `PDF_PARSER_INVALID_INPUT`, `PDF_PARSER_ASSET_NOT_FOUND`, `PDF_PARSER_FORBIDDEN`, `PDF_PARSER_LIMIT_EXCEEDED`, `PDF_PARSER_BUSY`, `PDF_PARSER_TIMEOUT`, `PDF_PARSER_ABORTED`, `PDF_PARSER_PROCESSING_FAILED`.
 
+## Built-in PDF Page Assembly (`ctx.services.pdf.{merge, replacePages, deletePages, reorderPages}`)
+
+Assemble, replace, delete, or reorder PDF pages via the same air-gapped PyMuPDF sidecar (`{ assetId }` in, `{ assetId }` out):
+
+```ts
+const merged = await ctx.services.pdf.merge({
+  inputs: [{ assetId: pdfA }, { assetId: pdfB, pages: "1-3" }],
+  saveAsAsset: { filename: "merged.pdf" },
+});
+
+const replaced = await ctx.services.pdf.replacePages({
+  input: { assetId: masterPdfId },
+  replacements: [
+    { page: 14, input: { assetId: fixedSlidePdfId }, sourcePage: 1, fitToTarget: false },
+  ],
+});
+
+const trimmed = await ctx.services.pdf.deletePages({ input: { assetId: masterPdfId }, pages: [2, 5] });
+const reordered = await ctx.services.pdf.reorderPages({ input: { assetId: masterPdfId }, pages: [3, 1, 2] });
+```
+
+- `replacePages` defaults to `fitToTarget: false` (preserves replacement page's `MediaBox`, `CropBox`, rotation, and annotations). Pass `fitToTarget: true` to scale the replacement page to the target page's dimensions.
+
+## Built-in Entry-Based Archive & Order-Preserving XML (`ctx.services.archive` & `ctx.services.xml`)
+
+Inspect or patch individual entries inside ZIP/OOXML assets (`.pptx`, `.docx`, `.xlsx`, `.zip`) without decompressing untouched media into sandbox RAM:
+
+```ts
+const { entries } = await ctx.services.archive.listEntries({ input: { assetId: pptxId } });
+const slideXml = await ctx.services.archive.readEntry({ input: { assetId: pptxId }, entry: "ppt/slides/slide14.xml" });
+
+const tree = await ctx.services.xml.parse(slideXml.content); // preserveOrder: true by default
+const updatedXml = await ctx.services.xml.stringify(tree);
+
+const patched = await ctx.services.archive.patchEntries({
+  input: { assetId: pptxId },
+  patches: [{ entry: "ppt/slides/slide14.xml", content: updatedXml }],
+  saveAsAsset: { filename: "lecture-fixed.pptx" },
+});
+```
+
+- `ctx.services.archive` enforces path-traversal rejection, `ARCHIVE_MAX_ENTRIES`, `ARCHIVE_MAX_ENTRY_BYTES`, `ARCHIVE_MAX_COMPRESSION_RATIO`, and `ARCHIVE_MAX_OUTPUT_BYTES`.
+- `ctx.services.xml` disables entity expansion (`processEntities: false`) and enforces `XML_MAX_CHARS`, `XML_MAX_NODES`, and `XML_MAX_DEPTH`.
+
+## Built-in Office Conversion (`ctx.services.office.convert`)
+
+Convert Office documents (`.pptx`, `.ppt`, `.odp`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.ods`, `.rtf`) to PDF via the air-gapped LibreOffice headless sidecar (`{ assetId }` in, `{ assetId }` out):
+
+```ts
+const pdf = await ctx.services.office.convert({
+  input: { assetId: presentationAssetId },
+  outputFormat: "pdf",
+  saveAsAsset: { filename: "lecture.pdf" },
+});
+// pdf => { assetId, mimeType: "application/pdf", size, durationMs }
+```
+
+- Slice, reorder, or replace individual pages in the resulting PDF with `ctx.services.pdf.{replacePages, deletePages, reorderPages, merge}`.
+- Stable error codes: `OFFICE_NOT_CONFIGURED`, `OFFICE_INVALID_INPUT`, `OFFICE_UNSUPPORTED_FORMAT`, `OFFICE_ENCRYPTED_FILE`, `OFFICE_ASSET_NOT_FOUND`, `OFFICE_FORBIDDEN`, `OFFICE_LIMIT_EXCEEDED`, `OFFICE_BUSY`, `OFFICE_TIMEOUT`, `OFFICE_ABORTED`, `OFFICE_PROCESSING_FAILED`.
+
 ## Built-in Image Transform (`ctx.services.image.transform` / `probe`)
 
 Raster processing uses the same air-gapped `studio-media` sidecar as audio (`sharp` / libvips). It is not `ctx.services.image.generate` (that remains the AI provider call) and it is not attached to `ctx.services.get("image")`.

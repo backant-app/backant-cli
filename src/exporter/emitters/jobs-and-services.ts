@@ -344,7 +344,276 @@ export function createStorageAdapter() {
     };
   };
 
-  return { parse, renderPage };
+  const merge = async (opts: {
+    inputs: Array<{ assetId: string; pages?: number[] | string }>;
+    saveAsAsset?: true | { filename?: string };
+  }) => {
+    if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for pdf.merge");
+    const started = Date.now();
+    const form = new FormData();
+    const items: Array<{ pages?: number[] | string }> = [];
+    for (const item of opts.inputs) {
+      const loaded = await assets.getBuffer(item.assetId);
+      const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+      form.append("files", new Blob([buf], { type: "application/pdf" }), loaded.filename || "input.pdf");
+      items.push(item.pages !== undefined ? { pages: item.pages } : {});
+    }
+    form.append("spec", JSON.stringify({ items }));
+    const res = await fetch(\`\${baseUrl}/v1/pdf/merge\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF merge failed (HTTP \${res.status})\`);
+    const outBuf = Buffer.from(await res.arrayBuffer());
+    const pageCount = Number(res.headers.get("x-page-count") || 0);
+    const filename = typeof opts.saveAsAsset === "object" && opts.saveAsAsset?.filename ? opts.saveAsAsset.filename : "merged.pdf";
+    const saved = await assets.create({ buffer: outBuf, filename, mimeType: "application/pdf" });
+    return { assetId: saved.id, mimeType: "application/pdf" as const, size: outBuf.length, pageCount, durationMs: Date.now() - started };
+  };
+
+  const replacePages = async (opts: {
+    input: { assetId: string };
+    replacements: Array<{ page: number; input: { assetId: string }; sourcePage?: number; fitToTarget?: boolean }>;
+    saveAsAsset?: true | { filename?: string };
+  }) => {
+    if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for pdf.replacePages");
+    const started = Date.now();
+    const form = new FormData();
+    const baseLoaded = await assets.getBuffer(opts.input.assetId);
+    const baseBuf = Buffer.isBuffer(baseLoaded.buffer) ? baseLoaded.buffer : Buffer.from(baseLoaded.buffer);
+    form.append("files", new Blob([baseBuf], { type: "application/pdf" }), baseLoaded.filename || "base.pdf");
+
+    const assetIdx = new Map<string, number>();
+    const specs: Array<{ page: number; fileIndex: number; sourcePage: number; fitToTarget: boolean }> = [];
+    let nextIdx = 0;
+    for (const rep of opts.replacements) {
+      let fileIndex = assetIdx.get(rep.input.assetId);
+      if (fileIndex === undefined) {
+        const repLoaded = await assets.getBuffer(rep.input.assetId);
+        const repBuf = Buffer.isBuffer(repLoaded.buffer) ? repLoaded.buffer : Buffer.from(repLoaded.buffer);
+        form.append("files", new Blob([repBuf], { type: "application/pdf" }), repLoaded.filename || "replacement.pdf");
+        fileIndex = nextIdx++;
+        assetIdx.set(rep.input.assetId, fileIndex);
+      }
+      specs.push({ page: rep.page, fileIndex, sourcePage: rep.sourcePage ?? 1, fitToTarget: Boolean(rep.fitToTarget) });
+    }
+    form.append("spec", JSON.stringify({ replacements: specs }));
+    const res = await fetch(\`\${baseUrl}/v1/pdf/replace-pages\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF replacePages failed (HTTP \${res.status})\`);
+    const outBuf = Buffer.from(await res.arrayBuffer());
+    const pageCount = Number(res.headers.get("x-page-count") || 0);
+    const filename = typeof opts.saveAsAsset === "object" && opts.saveAsAsset?.filename ? opts.saveAsAsset.filename : "replaced.pdf";
+    const saved = await assets.create({ buffer: outBuf, filename, mimeType: "application/pdf" });
+    return { assetId: saved.id, mimeType: "application/pdf" as const, size: outBuf.length, pageCount, durationMs: Date.now() - started };
+  };
+
+  const deletePages = async (opts: {
+    input: { assetId: string };
+    pages: number[] | string;
+    saveAsAsset?: true | { filename?: string };
+  }) => {
+    if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for pdf.deletePages");
+    const started = Date.now();
+    const loaded = await assets.getBuffer(opts.input.assetId);
+    const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+    const form = new FormData();
+    form.append("file", new Blob([buf], { type: "application/pdf" }), loaded.filename || "input.pdf");
+    form.append("spec", JSON.stringify({ pages: opts.pages }));
+    const res = await fetch(\`\${baseUrl}/v1/pdf/delete-pages\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF deletePages failed (HTTP \${res.status})\`);
+    const outBuf = Buffer.from(await res.arrayBuffer());
+    const pageCount = Number(res.headers.get("x-page-count") || 0);
+    const filename = typeof opts.saveAsAsset === "object" && opts.saveAsAsset?.filename ? opts.saveAsAsset.filename : "trimmed.pdf";
+    const saved = await assets.create({ buffer: outBuf, filename, mimeType: "application/pdf" });
+    return { assetId: saved.id, mimeType: "application/pdf" as const, size: outBuf.length, pageCount, durationMs: Date.now() - started };
+  };
+
+  const reorderPages = async (opts: {
+    input: { assetId: string };
+    pages: number[];
+    saveAsAsset?: true | { filename?: string };
+  }) => {
+    if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for pdf.reorderPages");
+    const started = Date.now();
+    const loaded = await assets.getBuffer(opts.input.assetId);
+    const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+    const form = new FormData();
+    form.append("file", new Blob([buf], { type: "application/pdf" }), loaded.filename || "input.pdf");
+    form.append("spec", JSON.stringify({ pages: opts.pages }));
+    const res = await fetch(\`\${baseUrl}/v1/pdf/reorder-pages\`, { method: "POST", body: form });
+    if (!res.ok) throw new Error(\`PDF reorderPages failed (HTTP \${res.status})\`);
+    const outBuf = Buffer.from(await res.arrayBuffer());
+    const pageCount = Number(res.headers.get("x-page-count") || 0);
+    const filename = typeof opts.saveAsAsset === "object" && opts.saveAsAsset?.filename ? opts.saveAsAsset.filename : "reordered.pdf";
+    const saved = await assets.create({ buffer: outBuf, filename, mimeType: "application/pdf" });
+    return { assetId: saved.id, mimeType: "application/pdf" as const, size: outBuf.length, pageCount, durationMs: Date.now() - started };
+  };
+
+  return { parse, renderPage, merge, replacePages, deletePages, reorderPages };
+}
+`,
+    });
+  }
+
+  if (arch.services.includes("archive")) {
+    files.push({
+      path: "src/lib/archive.ts",
+      content: `import yauzl from "yauzl";
+import yazl from "yazl";
+import { pipeline } from "node:stream/promises";
+
+function openFromBuffer(buf: Buffer): Promise<yauzl.ZipFile> {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buf, { lazyEntries: true }, (err, zf) => (err || !zf ? reject(err || new Error("Invalid ZIP")) : resolve(zf)));
+  });
+}
+
+export function createArchiveService(assets?: { getBuffer?: (id: string) => Promise<{ buffer: Buffer; filename?: string }>; create?: (input: { buffer: Buffer; filename: string; mimeType: string }) => Promise<{ id: string }> }) {
+  return {
+    async listEntries(opts: { input: { assetId: string } }) {
+      if (!assets?.getBuffer) throw new Error("Storage is required for archive.listEntries");
+      const started = Date.now();
+      const loaded = await assets.getBuffer(opts.input.assetId);
+      const zf = await openFromBuffer(Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer));
+      const entries: Array<{ name: string; compressedSize: number; uncompressedSize: number; isDirectory: boolean }> = [];
+      await new Promise<void>((resolve, reject) => {
+        zf.on("error", reject);
+        zf.on("end", resolve);
+        zf.on("entry", (e: yauzl.Entry) => {
+          entries.push({ name: e.fileName, compressedSize: e.compressedSize, uncompressedSize: e.uncompressedSize, isDirectory: /\\/$/.test(e.fileName) });
+          zf.readEntry();
+        });
+        zf.readEntry();
+      });
+      return { entries, totalEntries: entries.length, durationMs: Date.now() - started };
+    },
+    async readEntry(opts: { input: { assetId: string }; entry: string; encoding?: "utf8" | "base64" }) {
+      if (!assets?.getBuffer) throw new Error("Storage is required for archive.readEntry");
+      const started = Date.now();
+      const enc = opts.encoding ?? "utf8";
+      const loaded = await assets.getBuffer(opts.input.assetId);
+      const zf = await openFromBuffer(Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer));
+      const found = await new Promise<yauzl.Entry | null>((resolve, reject) => {
+        zf.on("error", reject);
+        zf.on("end", () => resolve(null));
+        zf.on("entry", (e: yauzl.Entry) => (e.fileName === opts.entry ? resolve(e) : zf.readEntry()));
+        zf.readEntry();
+      });
+      if (!found) throw new Error(\`Archive entry not found: \${opts.entry}\`);
+      const stream = await new Promise<NodeJS.ReadableStream>((res, rej) => zf.openReadStream(found, (err, s) => (err || !s ? rej(err) : res(s))));
+      const chunks: Buffer[] = [];
+      for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const buf = Buffer.concat(chunks);
+      return { entry: opts.entry, content: buf.toString(enc), size: buf.length, encoding: enc, durationMs: Date.now() - started };
+    },
+    async patchEntries(opts: { input: { assetId: string }; patches?: Array<{ entry: string; content: string | Buffer; encoding?: "utf8" | "base64" }>; deleteEntries?: string[]; saveAsAsset?: true | { filename?: string; mimeType?: string } }) {
+      if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for archive.patchEntries");
+      const started = Date.now();
+      const loaded = await assets.getBuffer(opts.input.assetId);
+      const zf = await openFromBuffer(Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer));
+      const out = new yazl.ZipFile();
+      const patchMap = new Map((opts.patches ?? []).map((p) => [p.entry, Buffer.isBuffer(p.content) ? p.content : Buffer.from(p.content, p.encoding ?? "utf8")]));
+      const delSet = new Set(opts.deleteEntries ?? []);
+      const seen = new Set<string>();
+      const outChunks: Buffer[] = [];
+      const done = pipeline(out.outputStream, async (src) => { for await (const c of src) outChunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
+      await new Promise<void>((resolve, reject) => {
+        zf.on("error", reject);
+        zf.on("end", resolve);
+        zf.on("entry", async (e: yauzl.Entry) => {
+          try {
+            if (/\\/$/.test(e.fileName)) { if (!delSet.has(e.fileName.replace(/\\/$/, ""))) out.addEmptyDirectory(e.fileName); zf.readEntry(); return; }
+            if (delSet.has(e.fileName)) { zf.readEntry(); return; }
+            seen.add(e.fileName);
+            const rep = patchMap.get(e.fileName);
+            if (rep) { out.addBuffer(rep, e.fileName); zf.readEntry(); return; }
+            const s = await new Promise<NodeJS.ReadableStream>((res, rej) => zf.openReadStream(e, (err, st) => (err || !st ? rej(err) : res(st))));
+            const chunks: Buffer[] = [];
+            for await (const c of s) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+            out.addBuffer(Buffer.concat(chunks), e.fileName, { compress: e.compressionMethod !== 0 });
+            zf.readEntry();
+          } catch (err) { reject(err); }
+        });
+        zf.readEntry();
+      });
+      for (const [name, buf] of patchMap.entries()) {
+        if (!seen.has(name) && !delSet.has(name)) { out.addBuffer(buf, name); seen.add(name); }
+      }
+      out.end();
+      await done;
+      const outBuf = Buffer.concat(outChunks);
+      const saveOpts = typeof opts.saveAsAsset === "object" && opts.saveAsAsset ? opts.saveAsAsset : {};
+      const filename = saveOpts.filename || loaded.filename || "patched.zip";
+      const mimeType = saveOpts.mimeType || "application/zip";
+      const saved = await assets.create({ buffer: outBuf, filename, mimeType });
+      return { assetId: saved.id, mimeType, size: outBuf.length, entryCount: seen.size, durationMs: Date.now() - started };
+    },
+  };
+}
+`,
+    });
+  }
+
+  if (arch.services.includes("xml")) {
+    files.push({
+      path: "src/lib/xml.ts",
+      content: `import { XMLBuilder, XMLParser } from "fast-xml-parser";
+
+export function createXmlService() {
+  return {
+    async parse(xml: string, options: { preserveOrder?: boolean; ignoreAttributes?: boolean; removeNSPrefix?: boolean; trimValues?: boolean } = {}) {
+      const parser = new XMLParser({
+        preserveOrder: options.preserveOrder ?? true,
+        ignoreAttributes: options.ignoreAttributes ?? false,
+        removeNSPrefix: options.removeNSPrefix ?? false,
+        trimValues: options.trimValues ?? false,
+        attributeNamePrefix: "@_",
+        processEntities: false,
+        cdataPropName: "#cdata",
+        commentPropName: "#comment",
+        parseTagValue: false,
+        parseAttributeValue: false,
+      });
+      return parser.parse(xml);
+    },
+    async stringify(data: unknown, options: { preserveOrder?: boolean; ignoreAttributes?: boolean; format?: boolean; suppressEmptyNode?: boolean } = {}) {
+      const builder = new XMLBuilder({
+        preserveOrder: options.preserveOrder ?? true,
+        ignoreAttributes: options.ignoreAttributes ?? false,
+        format: options.format ?? false,
+        suppressEmptyNode: options.suppressEmptyNode ?? true,
+        attributeNamePrefix: "@_",
+        cdataPropName: "#cdata",
+        commentPropName: "#comment",
+      });
+      return builder.build(data);
+    },
+  };
+}
+`,
+    });
+  }
+
+  if (arch.services.includes("office")) {
+    files.push({
+      path: "src/lib/office.ts",
+      content: `export function createOfficeService(assets?: { getBuffer?: (id: string) => Promise<{ buffer: Buffer; filename?: string }>; create?: (input: { buffer: Buffer; filename: string; mimeType: string }) => Promise<{ id: string }> }) {
+  const baseUrl = (process.env.OFFICE_URL || "http://office:3000").replace(/\\/$/, "");
+  return {
+    async convert(opts: { input: { assetId: string }; outputFormat?: "pdf"; saveAsAsset?: true | { filename?: string } }) {
+      if (!assets?.getBuffer || !assets?.create) throw new Error("Storage is required for office.convert");
+      const started = Date.now();
+      const loaded = await assets.getBuffer(opts.input.assetId);
+      const buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+      const form = new FormData();
+      form.append("file", new Blob([buf], { type: "application/octet-stream" }), loaded.filename || "document.pptx");
+      form.append("spec", JSON.stringify({ outputFormat: opts.outputFormat ?? "pdf" }));
+      const res = await fetch(\`\${baseUrl}/v1/office/convert\`, { method: "POST", body: form });
+      if (!res.ok) throw new Error(\`Office convert failed (HTTP \${res.status})\`);
+      const outBuf = Buffer.from(await res.arrayBuffer());
+      const saveOpts = typeof opts.saveAsAsset === "object" && opts.saveAsAsset ? opts.saveAsAsset : {};
+      const filename = saveOpts.filename || (loaded.filename ? loaded.filename.replace(/\\.[^.]+$/, ".pdf") : "converted.pdf");
+      const saved = await assets.create({ buffer: outBuf, filename, mimeType: "application/pdf" });
+      return { assetId: saved.id, mimeType: "application/pdf" as const, size: outBuf.length, durationMs: Date.now() - started };
+    },
+  };
 }
 `,
     });

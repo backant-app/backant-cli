@@ -398,6 +398,18 @@ ${
     optionalImports.push(`import { createMediaService } from "./lib/media.js";`);
     serviceInits.push(`media: createMediaService(${arch.storage === "s3-r2" ? "assets" : "undefined"})`);
   }
+  if (arch.services.includes("archive")) {
+    optionalImports.push(`import { createArchiveService } from "./lib/archive.js";`);
+    serviceInits.push(`archive: createArchiveService(assets)`);
+  }
+  if (arch.services.includes("xml")) {
+    optionalImports.push(`import { createXmlService } from "./lib/xml.js";`);
+    serviceInits.push(`xml: createXmlService()`);
+  }
+  if (arch.services.includes("office")) {
+    optionalImports.push(`import { createOfficeService } from "./lib/office.js";`);
+    serviceInits.push(`office: createOfficeService(assets)`);
+  }
   if (arch.stt === "whisper-http") {
     optionalImports.push(`import { createSttService } from "./lib/stt.js";`);
     serviceInits.push(`stt: createSttService()`);

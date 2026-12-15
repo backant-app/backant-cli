@@ -52,6 +52,13 @@ export function emitInfraAndTests(
   if (arch.services.includes("image-transform")) {
     deps.sharp = "^0.34.5";
   }
+  if (arch.services.includes("archive")) {
+    deps.yauzl = "^3.2.0";
+    deps.yazl = "^3.3.1";
+  }
+  if (arch.services.includes("xml")) {
+    deps["fast-xml-parser"] = "^5.0.0";
+  }
 
   // Sort dependencies deterministically
   const sortedDeps: Record<string, string> = {};
@@ -62,6 +69,7 @@ export function emitInfraAndTests(
   const devDeps: Record<string, string> = {
     "@types/express": "^5.0.0",
     "@types/node": "^20.17.0",
+    ...(arch.services.includes("archive") ? { "@types/yauzl": "^2.10.3", "@types/yazl": "^2.4.5" } : {}),
     typescript: "^5.7.2",
   };
   const sortedDevDeps: Record<string, string> = {};
@@ -175,6 +183,9 @@ CMD ["node", "dist/index.js"]
   if (arch.services.includes("pdf-parser")) {
     envLines.push("PDF_PARSER_URL=http://127.0.0.1:3002");
   }
+  if (arch.services.includes("office")) {
+    envLines.push("OFFICE_URL=http://127.0.0.1:3003");
+  }
   if (arch.services.includes("media")) {
     envLines.push(
       "FFMPEG_PATH=ffmpeg",
@@ -244,6 +255,13 @@ CMD ["node", "dist/index.js"]
     dependsOn.push("      - pdf-parser");
     extraServices.push(`  pdf-parser:
     image: ghcr.io/backant-app/pdf-parser-sidecar:latest
+    restart: unless-stopped`);
+  }
+  if (arch.services.includes("office")) {
+    composeEnv.push("      OFFICE_URL: http://office:3000");
+    dependsOn.push("      - office");
+    extraServices.push(`  office:
+    image: ghcr.io/backant-app/office-sidecar:latest
     restart: unless-stopped`);
   }
   if (arch.video === "chromium-ffmpeg-worker") {

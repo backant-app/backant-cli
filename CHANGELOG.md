@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.14] - 2026-12-15
+
+### Added
+- **PDF Page Assembly, Entry-Based Archive, Order-Preserving XML & Office → PDF (`backant export` & AI Skills)**:
+  - Added `backant export` parity for `ctx.services.pdf.{merge, replacePages, deletePages, reorderPages}`, `ctx.services.archive.{listEntries, readEntry, patchEntries}` (`yauzl`/`yazl`), `ctx.services.xml.{parse, stringify}` (`fast-xml-parser` with `preserveOrder: true`), and `ctx.services.office.convert` (`office-sidecar` + `OFFICE_URL`).
+  - Updated bundled AI coding agent skills (`skills/backant/SKILL.md`, `references/storage.md`, `references/project-definitions.md`).
+
 ## [0.7.13] - 2026-12-15
 
 ### Added
