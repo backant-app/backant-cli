@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.16] - 2026-12-15
+
+### Fixed
+- **Generated `tsconfig.json` & `backant.d.ts` Polish**:
+  - Excluded `**/*.test.ts` and `**/*.spec.ts` from generated `tsconfig.json` so Node test files do not require `@types/node` during `backant validate`.
+  - Declared ambient `Buffer` / `process` in `.bestudio/backant.d.ts` and fixed `ctx.assets.delete()` return type (`Promise<boolean>`).
+
 ## [0.7.15] - 2026-12-15
 
 ### Added

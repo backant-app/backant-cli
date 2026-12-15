@@ -155,6 +155,8 @@ ${inputFields ? inputFields + "\n" : ""}  [key: string]: any;
 // Re-generate anytime with: backant types
 
 interface BackantBinaryLike extends Uint8Array {}
+declare var Buffer: any;
+declare var process: any;
 
 ${modelInterfaces}
 
@@ -225,7 +227,7 @@ interface BackantAssets {
     expiresAt: string;
   }>;
   completeUpload(uploadId: string, options?: { metadata?: Record<string, any> }): Promise<BackantAssetRecord>;
-  delete(assetId: string): Promise<{ deleted: boolean }>;
+  delete(assetId: string): Promise<boolean>;
   list(options?: { limit?: number; skip?: number; type?: string }): Promise<BackantAssetRecord[]>;
 }
 
@@ -433,6 +435,10 @@ export function generateProjectTypes(projectRoot: string): TypegenResult {
         "jobs/**/*.ts",
         "flows/**/*.ts",
         "lib/**/*.ts",
+      ],
+      exclude: [
+        "**/*.test.ts",
+        "**/*.spec.ts",
       ],
     };
     fs.writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2) + "\n", "utf-8");
