@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { addTargetOptions } from "../utils/connection.js";
 import { resolveProjectConfigFilename, resolveProjectConfigPath } from "../utils/project-config.js";
+import { ensureEnvironmentSecrets, getRequiredEmailSecrets } from "../utils/secret-ensure.js";
 import { request, withServer } from "./data-exploration.js";
 
 function withServerTargetOptions(command: Command): Command {
@@ -241,22 +242,26 @@ auth.command("data-policy <model>")
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
-auth.command("email").description("Configure application auth email delivery")
-  .command("configure")
-  .description("Configure the runtime email provider used for auth messages (BYOP — not platform SES)")
-  .requiredOption("--provider <provider>", "Email provider: resend, smtp, or ses")
-  .requiredOption("--from <address>", "Verified sender address")
-  .requiredOption("--public-base-url <url>", "Application frontend base URL")
-  .option("--smtp-host <host>", "SMTP hostname (required for smtp)")
-  .option("--smtp-port <port>", "SMTP port (default 587)")
-  .option("--smtp-secure", "Use implicit TLS (typically port 465)")
-  .option("--aws-region <region>", "AWS region for customer SES (required for ses)")
-  .option("--from-name <name>", "Optional display name for SES From header")
-  .option("--configuration-set <name>", "Optional SES configuration set name")
-  .option("--verification", "Enable email verification")
-  .option("--password-reset", "Enable password reset email")
-  .option("--magic-link", "Enable passwordless magic-link sign-in")
-  .action((options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; awsRegion?: string; fromName?: string; configurationSet?: string; verification?: boolean; passwordReset?: boolean; magicLink?: boolean }) => {
+const authEmail = auth.command("email").description("Configure and test application auth email delivery");
+
+withServerTargetOptions(
+  authEmail
+    .command("configure")
+    .description("Configure the runtime email provider used for auth messages (BYOP — not platform SES)")
+    .requiredOption("--provider <provider>", "Email provider: resend, smtp, or ses")
+    .requiredOption("--from <address>", "Verified sender address")
+    .requiredOption("--public-base-url <url>", "Application frontend base URL")
+    .option("--smtp-host <host>", "SMTP hostname (required for smtp)")
+    .option("--smtp-port <port>", "SMTP port (default 587)")
+    .option("--smtp-secure", "Use implicit TLS (typically port 465)")
+    .option("--aws-region <region>", "AWS region for customer SES (required for ses)")
+    .option("--from-name <name>", "Optional display name for SES From header")
+    .option("--configuration-set <name>", "Optional SES configuration set name")
+    .option("--verification", "Enable email verification")
+    .option("--password-reset", "Enable password reset email")
+    .option("--magic-link", "Enable passwordless magic-link sign-in")
+    .option("--no-wait", "Print the dashboard link for missing secrets and exit without waiting")
+).action(async (options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; awsRegion?: string; fromName?: string; configurationSet?: string; verification?: boolean; passwordReset?: boolean; magicLink?: boolean; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
     try {
       if (options.provider !== "resend" && options.provider !== "smtp" && options.provider !== "ses") throw new Error("Provider must be resend, smtp, or ses.");
       const baseUrl = new URL(options.publicBaseUrl);
@@ -302,17 +307,47 @@ auth.command("email").description("Configure application auth email delivery")
       project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
       if (options.magicLink === true) project.applicationAuth.magicLinkEnabled = true;
       writeConfig(project);
-      console.log(options.provider + " email configured (BYOP). Configure credentials with backant secrets ensure <KEY>; run validate and push.");
-      if (options.provider === "ses") {
-        console.log("Required secrets: EMAIL_SES_ACCESS_KEY_ID, EMAIL_SES_SECRET_ACCESS_KEY");
-      } else if (options.provider === "resend") {
-        console.log("Required secret: EMAIL_RESEND_API_KEY");
-      } else {
-        console.log("Required secrets: EMAIL_SMTP_USERNAME, EMAIL_SMTP_PASSWORD");
+
+      const requiredSecrets = getRequiredEmailSecrets(options.provider);
+      console.log(`✔ ${options.provider} email configured (BYOP).`);
+      let ctx: Awaited<ReturnType<typeof withServer>> | null = null;
+      try {
+        ctx = await withServer(options);
+      } catch {
+        ctx = null;
       }
-      console.log("Secrets are supplied from environment variables and the CLI never prints their values.");
+
+      if (ctx) {
+        await ensureEnvironmentSecrets(ctx, requiredSecrets, {
+          wait: options.wait !== false && process.env.CI !== "true",
+        });
+        console.log(`Next: run "backant push --env ${ctx.env}" and test with "backant auth email test --env ${ctx.env}".`);
+      } else {
+        console.log(`Required secrets: ${requiredSecrets.join(", ")}`);
+        console.log('Run "backant push" to deploy and automatically connect missing secrets via dashboard link.');
+      }
     } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
   });
+
+withServerTargetOptions(
+  authEmail
+    .command("test")
+    .description("Send a test email using this environment's BYOP configuration")
+    .option("--to <email>", "Recipient email address (defaults to your platform account email)")
+).action(async (options: { to?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+  try {
+    const ctx = await withServer(options);
+    const result = await request<any>(
+      ctx,
+      `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/email/test`,
+      {
+        method: "POST",
+        body: JSON.stringify(options.to ? { to: options.to } : {}),
+      },
+    );
+    console.log(`✔ Test email sent (${ctx.env}) to ${result.data?.to || options.to || "account email"}.`);
+  } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
+});
 
 function orgAdminBase(ctx: { serverId: string; env: string }) {
   return `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/organizations`;

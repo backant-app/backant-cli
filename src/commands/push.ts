@@ -32,6 +32,7 @@ import {
   writeProjectTargetLink,
 } from "../utils/project-registry.js";
 import { handleApiErrorResponse, type BackantApiError } from "../utils/api-client.js";
+import { ensureEnvironmentSecrets, getRequiredEmailSecrets } from "../utils/secret-ensure.js";
 
 // Helper function to scan routes in workspace format (with actionId or flowId)
 function scanRoutesForSnapshot(projectRoot: string): Array<{
@@ -1059,6 +1060,24 @@ export async function pushCommand(
       }
     }
 
+    if (resolvedServerId && snapshot.services?.email?.enabled === true) {
+      const requiredEmailSecrets = getRequiredEmailSecrets(snapshot.services.email.defaultProvider);
+      if (requiredEmailSecrets.length > 0) {
+        try {
+          await ensureEnvironmentSecrets(
+            { apiUrl, token: accessToken, serverId: resolvedServerId, env: resolvedEnv },
+            requiredEmailSecrets,
+            {
+              wait: (options as { wait?: boolean }).wait !== false && process.env.CI !== "true",
+              silentIfConfigured: true,
+            },
+          );
+        } catch (secretErr: any) {
+          console.warn(`⚠ ${secretErr?.message || "Email secret check incomplete."}`);
+        }
+      }
+    }
+
     console.log("\n✔ Push completed successfully");
     if (resolvedServerId) {
       const urls = getServerDashboardUrl(apiUrl, resolvedServerId, resolvedEnv);
@@ -1098,6 +1117,10 @@ export const pushCommandDefinition = addTargetOptions(
     .option(
       "--token <token>",
       "Access token for this command; otherwise use saved target credentials"
+    )
+    .option(
+      "--no-wait",
+      "Print missing secret dashboard links and exit without waiting"
     )
 )
   .addHelpText(

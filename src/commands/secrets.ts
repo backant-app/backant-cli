@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { addTargetOptions } from "../utils/connection.js";
+import { ensureEnvironmentSecrets } from "../utils/secret-ensure.js";
 import { request, withServer } from "./data-exploration.js";
 
 const secrets = new Command("secrets")
@@ -91,45 +92,17 @@ targetOptions(
 
 targetOptions(
   secrets
-    .command("ensure <name>")
-    .description("Recommended: check if secret exists; if missing, print a dashboard link to add/link it and wait for confirmation")
+    .command("ensure <names...>")
+    .description("Recommended: check if secret(s) exist; if missing, print a dashboard link to add/link them and wait for confirmation")
     .option("--no-wait", "Print the dashboard link and exit immediately without polling")
     .option("--timeout <seconds>", "Maximum seconds to wait for browser confirmation", "300")
-).action(async (name: string, options: { wait?: boolean; timeout?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+).action(async (names: string[], options: { wait?: boolean; timeout?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
   try {
     const ctx = await withServer(options);
-    const check = async () => {
-      const res = await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/environments/${ctx.env}/secrets`);
-      const items: Array<{ name: string; configured: boolean }> = res.data?.secrets || [];
-      return items.some((item) => item.name === name && item.configured);
-    };
-    if (await check()) {
-      console.log(`✔ Secret ${name} is already configured for ${ctx.env}.`);
-      return;
-    }
-
-    const appBase = ctx.apiUrl.includes("staging")
-      ? "https://staging-app.backant.app"
-      : ctx.apiUrl.includes("localhost") || ctx.apiUrl.includes("127.0.0.1")
-        ? "http://localhost:3000"
-        : "https://app.backant.app";
-    const link = `${appBase}/connect/secret?serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}&key=${encodeURIComponent(name)}`;
-    console.log(`Secret ${name} is not configured for ${ctx.env}.`);
-    console.log(`Open this link to link from your Account Vault or add it:\n  ${link}`);
-
-    if (options.wait === false) return;
-
-    const timeoutMs = Math.max(10, Number(options.timeout) || 300) * 1000;
-    const deadline = Date.now() + timeoutMs;
-    console.log("Waiting for confirmation in the dashboard...");
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 2500));
-      if (await check()) {
-        console.log(`✔ Secret ${name} is now configured for ${ctx.env}.`);
-        return;
-      }
-    }
-    throw new Error(`Timed out waiting for ${name} to be configured.`);
+    await ensureEnvironmentSecrets(ctx, names, {
+      wait: options.wait,
+      timeoutSeconds: Number(options.timeout) || 300,
+    });
   } catch (error: any) { console.error("✖ " + error.message); process.exitCode = 1; }
 });
 

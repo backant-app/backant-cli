@@ -16,11 +16,12 @@ Use `backant auth templates` or `backant auth add <template>` where template is 
 ## Email (BYOP)
 
 ```sh
-backant auth email configure --provider resend --from noreply@example.com --public-base-url https://app.example.com --verification --password-reset
-backant secrets set EMAIL_RESEND_API_KEY --from-env RESEND_API_KEY --env dev
+backant auth email configure --provider resend --from noreply@example.com --public-base-url https://app.example.com --verification --password-reset --env dev
+backant push --env dev
+backant auth email test --to you@example.com --env dev
 ```
 
-Platform SES is **not** used for customer application mail. `validate` fails if verification, password reset, or organizations are enabled without `services/email.json`.
+When linked to a server, `backant auth email configure` and `backant push` automatically check required provider secrets, print a single `/connect/secret` dashboard link if any are missing, and wait for browser confirmation (use `--no-wait` for non-interactive runs). Platform SES is **not** used for customer application mail. `validate` fails if verification, password reset, or organizations are enabled without `services/email.json`.
 
 ## Organizations
 

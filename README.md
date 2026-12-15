@@ -151,7 +151,8 @@ backant snapshot --out snapshot.json     # compile a single-file JSON definition
 
 Manage AES-256 encrypted environment secrets without leaking keys into shell history or `.env` files:
 
-- `backant secrets ensure <KEY> --env <dev|staging|prod> [--no-wait]`: Generates a browser consent link (`app.backant.app/connect/secret`) if the secret is missing and waits for confirmation.
+- `backant secrets ensure <KEY...> --env <dev|staging|prod> [--no-wait]`: Generates a single browser consent link (`app.backant.app/connect/secret`) if any requested secrets are missing and waits for confirmation.
+- `backant auth email test [--to <email>] --env <dev|staging|prod>`: Sends a test email using the environment's configured BYOP provider and secrets.
 - `backant secrets link <KEY> [--alias <label>] --env <env>`: Links a secret from your Account Vault to the target environment.
 - `backant secrets list --env <env>`: Lists environment secrets and their source (`env` or `vault:<alias>`).
 - `backant secrets set <KEY> --from-env <VAR> --env <env>`: Sets a secret from a local environment variable (CI/automation).
