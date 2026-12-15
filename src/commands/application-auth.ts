@@ -490,4 +490,97 @@ withServerTargetOptions(
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
+const authOAuth = auth.command("oauth").description("Configure OAuth social login (Google out-of-the-box or custom, GitHub)");
+
+withServerTargetOptions(
+  authOAuth
+    .command("enable <provider>")
+    .description("Enable Google (managed out-of-the-box by default, or custom with --client-id) or GitHub OAuth")
+    .option("--client-id <id>", "Custom OAuth client ID (optional for google; required for github)")
+    .option("--redirect-base-url <url>", "Frontend HTTPS base URL for /oauth/callback (optional if email publicBaseUrl is set)")
+    .option("--no-wait", "Print the dashboard link for custom client secret and exit without waiting")
+).action(async (provider: string, options: { clientId?: string; redirectBaseUrl?: string; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+  try {
+    if (provider !== "google" && provider !== "github") {
+      throw new Error("Provider must be google or github.");
+    }
+    const project = readConfig();
+    if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with backant auth add.");
+
+    let normalizedRedirect: string | undefined;
+    if (options.redirectBaseUrl) {
+      const parsed = new URL(options.redirectBaseUrl);
+      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") {
+        throw new Error("Redirect base URL must use HTTPS.");
+      }
+      normalizedRedirect = parsed.toString().replace(/\/$/, "");
+    }
+
+    const oauth = { ...(project.applicationAuth.oauth || {}) };
+    if (normalizedRedirect) oauth.redirectBaseUrl = normalizedRedirect;
+
+    const customClientId = options.clientId?.trim();
+    if (provider === "github" && !customClientId) {
+      throw new Error("--client-id is required for github OAuth.");
+    }
+
+    if (provider === "google" && !customClientId) {
+      oauth.google = { enabled: true, mode: "managed" };
+      project.applicationAuth.oauth = oauth;
+      writeConfig(project);
+      console.log("✔ Google OAuth enabled (Out-of-the-Box / Backant Managed — zero Google Cloud setup required).");
+      if (!oauth.redirectBaseUrl && !project.applicationAuth.email?.publicBaseUrl) {
+        console.log('Note: Set --redirect-base-url <https://your-app.com> (or configure email publicBaseUrl) before pushing.');
+      }
+      console.log("Next: run \"backant push\" to deploy.");
+      return;
+    }
+
+    oauth[provider] = { enabled: true, mode: "custom", clientId: customClientId };
+    project.applicationAuth.oauth = oauth;
+    writeConfig(project);
+
+    const secretKey = provider === "google" ? "GOOGLE_OAUTH_CLIENT_SECRET" : "GITHUB_OAUTH_CLIENT_SECRET";
+    console.log(`✔ ${provider} OAuth enabled (custom clientId).`);
+    let ctx: Awaited<ReturnType<typeof withServer>> | null = null;
+    try {
+      ctx = await withServer(options);
+    } catch {
+      ctx = null;
+    }
+    if (ctx) {
+      await ensureEnvironmentSecrets(ctx, [secretKey], {
+        wait: options.wait !== false && process.env.CI !== "true",
+      });
+      console.log(`Next: run "backant push --env ${ctx.env}".`);
+    } else {
+      console.log(`Required secret: ${secretKey}`);
+      console.log('Run "backant push" to deploy and connect the missing secret via dashboard link.');
+    }
+  } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+});
+
+authOAuth
+  .command("disable <provider>")
+  .description("Disable an OAuth provider (google or github)")
+  .action((provider: string) => {
+    try {
+      if (provider !== "google" && provider !== "github") throw new Error("Provider must be google or github.");
+      const project = readConfig();
+      if (!project.applicationAuth?.oauth?.[provider]) {
+        console.log(`${provider} OAuth is already disabled.`);
+        return;
+      }
+      const oauth = { ...project.applicationAuth.oauth };
+      delete oauth[provider];
+      if (!oauth.google && !oauth.github) {
+        delete project.applicationAuth.oauth;
+      } else {
+        project.applicationAuth.oauth = oauth;
+      }
+      writeConfig(project);
+      console.log(`✔ ${provider} OAuth disabled. Run "backant push" to update the server.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
 export { auth as applicationAuthCommand };

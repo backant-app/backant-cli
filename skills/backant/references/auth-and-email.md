@@ -23,6 +23,16 @@ backant auth email test --to you@example.com --env dev
 
 When linked to a server, `backant auth email configure` and `backant push` automatically check required provider secrets, print a single `/connect/secret` dashboard link if any are missing, and wait for browser confirmation (use `--no-wait` for non-interactive runs). Platform SES is **not** used for customer application mail. `validate` fails if verification, password reset, or organizations are enabled without `services/email.json`.
 
+## OAuth (Google Out-of-the-Box or Custom, GitHub)
+
+```sh
+# Zero-config Google Login (uses Backant's managed Google OAuth app; no Google Cloud setup needed)
+backant auth oauth enable google --redirect-base-url https://app.example.com
+
+# Custom Google or GitHub OAuth (prompts via /connect/secret for GOOGLE_OAUTH_CLIENT_SECRET / GITHUB_OAUTH_CLIENT_SECRET)
+backant auth oauth enable google --client-id <google-client-id> --redirect-base-url https://app.example.com
+```
+
 ## Organizations
 
 **Admin** (platform login, server owner):

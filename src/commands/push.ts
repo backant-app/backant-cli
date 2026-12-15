@@ -1060,20 +1060,30 @@ export async function pushCommand(
       }
     }
 
-    if (resolvedServerId && snapshot.services?.email?.enabled === true) {
-      const requiredEmailSecrets = getRequiredEmailSecrets(snapshot.services.email.defaultProvider);
-      if (requiredEmailSecrets.length > 0) {
+    if (resolvedServerId) {
+      const missingCheckSecrets: string[] = [];
+      if (snapshot.services?.email?.enabled === true) {
+        missingCheckSecrets.push(...getRequiredEmailSecrets(snapshot.services.email.defaultProvider));
+      }
+      const oauthCfg = snapshot.applicationAuth?.oauth as Record<string, any> | undefined;
+      if (oauthCfg?.google?.enabled !== false && oauthCfg?.google?.clientId && oauthCfg?.google?.mode !== "managed") {
+        missingCheckSecrets.push("GOOGLE_OAUTH_CLIENT_SECRET");
+      }
+      if (oauthCfg?.github?.enabled !== false && oauthCfg?.github?.clientId) {
+        missingCheckSecrets.push("GITHUB_OAUTH_CLIENT_SECRET");
+      }
+      if (missingCheckSecrets.length > 0) {
         try {
           await ensureEnvironmentSecrets(
             { apiUrl, token: accessToken, serverId: resolvedServerId, env: resolvedEnv },
-            requiredEmailSecrets,
+            missingCheckSecrets,
             {
               wait: (options as { wait?: boolean }).wait !== false && process.env.CI !== "true",
               silentIfConfigured: true,
             },
           );
         } catch (secretErr: any) {
-          console.warn(`⚠ ${secretErr?.message || "Email secret check incomplete."}`);
+          console.warn(`⚠ ${secretErr?.message || "Environment secret check incomplete."}`);
         }
       }
     }
