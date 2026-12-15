@@ -80,4 +80,23 @@ describe("typegen & runtime pitfall checks", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("warns on persisting signedUrls in DB, hardcoded localhost/dev URLs, and errors on {_id:} queries", () => {
+    const dir = makeTempProject(`export default async function (ctx: BackantContext) {
+  const devUrl = "http://localhost:3000/envs/dev/assets/a1";
+  const signed = await ctx.assets.getSignedUrl("a1", { expiresInSeconds: 300 });
+  await ctx.models.OfficeConversion.create({ sourceAssetId: "a1", audioSignedUrl: signed?.url });
+  await ctx.models.OfficeConversion.findOne({ _id: "123" });
+  return { devUrl };
+}\n`);
+    try {
+      const validation = validateProject(dir);
+      assert.equal(validation.valid, false);
+      assert.ok(validation.errors.some((e) => e.message.includes("not MongoDB `_id`")));
+      assert.ok(validation.warnings.some((w) => w.message.includes("Avoid persisting ctx.assets.getSignedUrl()")));
+      assert.ok(validation.warnings.some((w) => w.message.includes("Hardcoded localhost")));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

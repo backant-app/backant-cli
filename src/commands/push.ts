@@ -27,6 +27,7 @@ import {
   resolveProjectConnection,
 } from "../utils/accounts-store.js";
 import {
+  getTargetEnvHashes,
   readProjectTargets,
   registerLocalProject,
   writeProjectTargetLink,
@@ -783,10 +784,20 @@ export async function pushCommand(
     ? calculateDomainHash("models", snapshot.models)
     : undefined;
 
-  // 7. Load last known hashes (prefer per-target hashes to avoid cross-target conflicts)
+  // 7. Load last known hashes (scoped by target + env to avoid cross-env/cross-target conflicts)
   const snapshotFile = loadSnapshotFile(projectRoot);
-  const targetSavedHashes = readProjectTargets(projectRoot)[connection.target]?.hashes;
-  const sourceHashes = targetSavedHashes || snapshotFile?.hashes;
+  const targetLink = readProjectTargets(projectRoot)[connection.target];
+  const targetSavedHashes = getTargetEnvHashes(
+    projectRoot,
+    connection.target,
+    resolvedEnv
+  );
+  const snapshotEnvMatches = (snapshotFile as any)?.env
+    ? (snapshotFile as any).env === resolvedEnv
+    : resolvedEnv === "dev";
+  const sourceHashes =
+    targetSavedHashes ||
+    (!targetLink && snapshotEnvMatches ? snapshotFile?.hashes : undefined);
   const lastKnownHashes: {
     routes?: string;
     actions?: string;
@@ -904,7 +915,33 @@ export async function pushCommand(
     const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
 
     // Update with new data and hashes
-    // For conflicts, keep existing hash (don't update) so user must pull first
+    // For conflicts/failures, keep the previous hash for this (target, env) so user must pull first
+    const resolveDomainHash = (
+      domainKey: "routes" | "actions" | "jobs" | "models",
+      localHash: string | undefined
+    ): string | undefined => {
+      const domainResult = results?.[domainKey];
+      if (domainResult?.hash) {
+        return domainResult.hash;
+      }
+      if (
+        domainResult?.conflict ||
+        domainResult?.error ||
+        domainResult?.success === false
+      ) {
+        return targetSavedHashes?.[domainKey];
+      }
+      return localHash;
+    };
+
+    const resolvedHashes = {
+      routes: resolveDomainHash("routes", routesHash),
+      actions: resolveDomainHash("actions", actionsHash),
+      jobs: resolveDomainHash("jobs", jobsHash),
+      models: resolveDomainHash("models", modelsHash),
+      algorithm: algorithmHash,
+    };
+
     const snapshotToSave = {
       snapshotFormatVersion: 1,
       project: snapshot.project,
@@ -918,34 +955,8 @@ export async function pushCommand(
       flows: snapshot.flows || [],
       services: snapshot.services,
       assets: snapshot.assets,
-      hashes: {
-        routes:
-          results?.routes?.hash ||
-          (results?.routes?.conflict
-            ? existingSnapshot.hashes?.routes
-            : undefined) ||
-          routesHash,
-        // Success: use new hash, Conflict: keep existing hash, Neither: use local hash
-        actions:
-          results?.actions?.hash ||
-          (results?.actions?.conflict
-            ? existingSnapshot.hashes?.actions
-            : undefined) ||
-          actionsHash,
-        jobs:
-          results?.jobs?.hash ||
-          (results?.jobs?.conflict
-            ? existingSnapshot.hashes?.jobs
-            : undefined) ||
-          jobsHash,
-        models:
-          results?.models?.hash ||
-          (results?.models?.conflict
-            ? existingSnapshot.hashes?.models
-            : undefined) ||
-          modelsHash,
-        algorithm: algorithmHash,
-      },
+      hashes: resolvedHashes,
+      env: resolvedEnv,
       ...(resolvedServerId && { serverId: resolvedServerId }),
       ...(resolvedVersion !== undefined && { version: resolvedVersion }),
       ...(existingSnapshot.createdAt && {

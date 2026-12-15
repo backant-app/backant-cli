@@ -8,6 +8,8 @@ import {
   pushCommand,
 } from "../src/commands/push.js";
 import { calculateAlgorithmHash } from "../src/utils/hash-utils.js";
+import { getTargetEnvHashes } from "../src/utils/project-registry.js";
+import { targetFromApiUrl } from "../src/utils/connection.js";
 import {
   createTempDir,
   cleanupTempDir,
@@ -295,5 +297,107 @@ describe("push", () => {
     } finally {
       process.exit = origExit;
     }
+  });
+
+  it("isolates lastKnownHashes per (target, env) so dev pushes never cause hash_mismatch on prod", async () => {
+    const root = makeTemp();
+    const emptyHome = makeTemp();
+    createSampleProject(root);
+    process.env.HOME = emptyHome;
+
+    const capturedPayloads: Array<{ env: string; lastKnownHashes: Record<string, string> }> = [];
+    const server = await startMockServer((req, res) => {
+      const body = JSON.parse(req.bodyText);
+      const lastKnownHashes: Record<string, string> = {};
+      for (const dom of ["routes", "actions", "jobs", "models"] as const) {
+        if (body.domains?.[dom]?.lastKnownHash) {
+          lastKnownHashes[dom] = body.domains[dom].lastKnownHash;
+        }
+      }
+      capturedPayloads.push({
+        env: body.env,
+        lastKnownHashes,
+      });
+      const envTag = body.env;
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          success: true,
+          data: { serverId: "srv-env-iso", version: 1 },
+          results: {
+            routes: { success: true, hash: `routes-${envTag}-1` },
+            actions: { success: true, hash: `actions-${envTag}-1` },
+            jobs: { success: true, hash: `jobs-${envTag}-1` },
+            models: { success: true, hash: `models-${envTag}-1` },
+            flows: { success: true },
+          },
+        })
+      );
+    });
+    servers.push(server);
+
+    await withoutCliOutput(async () => {
+      // 1. Push to dev -> no prior hashes
+      await pushCommand({
+        projectRoot: root,
+        url: server.url,
+        token: "tok",
+        env: "dev",
+        force: true,
+      });
+
+      // 2. First push to prod on the same target -> MUST NOT send dev's hashes!
+      await pushCommand({
+        projectRoot: root,
+        url: server.url,
+        token: "tok",
+        env: "prod",
+        force: true,
+      });
+
+      // 3. Second push to dev -> MUST send dev's hashes
+      await pushCommand({
+        projectRoot: root,
+        url: server.url,
+        token: "tok",
+        env: "dev",
+        force: true,
+      });
+
+      // 4. Second push to prod -> MUST send prod's hashes
+      await pushCommand({
+        projectRoot: root,
+        url: server.url,
+        token: "tok",
+        env: "prod",
+        force: true,
+      });
+    });
+
+    assert.equal(capturedPayloads.length, 4);
+    assert.deepEqual(capturedPayloads[0], { env: "dev", lastKnownHashes: {} });
+    assert.deepEqual(capturedPayloads[1], { env: "prod", lastKnownHashes: {} });
+    assert.deepEqual(capturedPayloads[2], {
+      env: "dev",
+      lastKnownHashes: {
+        routes: "routes-dev-1",
+        actions: "actions-dev-1",
+        jobs: "jobs-dev-1",
+        models: "models-dev-1",
+      },
+    });
+    assert.deepEqual(capturedPayloads[3], {
+      env: "prod",
+      lastKnownHashes: {
+        routes: "routes-prod-1",
+        actions: "actions-prod-1",
+        jobs: "jobs-prod-1",
+        models: "models-prod-1",
+      },
+    });
+
+    const target = targetFromApiUrl(server.url);
+    assert.equal(getTargetEnvHashes(root, target, "dev")?.routes, "routes-dev-1");
+    assert.equal(getTargetEnvHashes(root, target, "prod")?.routes, "routes-prod-1");
   });
 });

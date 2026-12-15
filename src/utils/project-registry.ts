@@ -18,6 +18,13 @@ export interface TargetHashes {
   algorithm?: string;
 }
 
+export interface ProjectTargetEnvState {
+  serverId?: string;
+  pushedAt?: string;
+  pulledAt?: string;
+  hashes?: TargetHashes;
+}
+
 export interface ProjectTargetLink {
   target: ConnectionTarget;
   apiUrl: string;
@@ -31,6 +38,7 @@ export interface ProjectTargetLink {
   pushedAt?: string;
   pulledAt?: string;
   hashes?: TargetHashes;
+  envs?: Record<string, ProjectTargetEnvState>;
 }
 
 export interface RegisteredProjectEntry {
@@ -141,6 +149,30 @@ export function readProjectTargets(
   }
 }
 
+/**
+ * Resolve the last known domain hashes for a specific (target, env) pair.
+ * Falls back to legacy top-level `link.hashes` only when it belongs to the same env.
+ */
+export function getTargetEnvHashes(
+  projectRoot: string,
+  target: ConnectionTarget,
+  env: string
+): TargetHashes | undefined {
+  const link = readProjectTargets(projectRoot)[target];
+  if (!link) return undefined;
+
+  const envHashes = link.envs?.[env]?.hashes;
+  if (envHashes) return envHashes;
+
+  // Legacy targets.json before per-env tracking: top-level hashes belong to `link.env || "dev"`.
+  const legacyEnv = link.env || "dev";
+  if (link.hashes && legacyEnv === env) {
+    return link.hashes;
+  }
+
+  return undefined;
+}
+
 export function writeProjectTargetLink(
   projectRoot: string,
   target: ConnectionTarget,
@@ -148,12 +180,46 @@ export function writeProjectTargetLink(
 ): ProjectTargetLink {
   const existing = readProjectTargets(projectRoot);
   const prev = existing[target];
+  const nextEnvs: Record<string, ProjectTargetEnvState> | undefined =
+    prev?.envs || link.envs ? { ...(prev?.envs || {}), ...(link.envs || {}) } : undefined;
+
+  let resolvedEnvs = nextEnvs;
+  const targetEnv = link.env;
+  let mergedTopHashes = link.hashes
+    ? { ...(prev?.env === targetEnv || !prev?.env ? prev?.hashes : undefined), ...link.hashes }
+    : prev?.hashes;
+
+  if (targetEnv) {
+    const prevEnvState = resolvedEnvs?.[targetEnv];
+    const legacyFallbackHashes =
+      !prevEnvState?.hashes && prev?.hashes && (prev.env || "dev") === targetEnv
+        ? prev.hashes
+        : undefined;
+    const baseEnvHashes = prevEnvState?.hashes || legacyFallbackHashes;
+    const nextEnvHashes = link.hashes
+      ? { ...baseEnvHashes, ...link.hashes }
+      : baseEnvHashes;
+
+    resolvedEnvs = {
+      ...(resolvedEnvs || {}),
+      [targetEnv]: {
+        ...prevEnvState,
+        ...(link.serverId !== undefined && { serverId: link.serverId }),
+        ...(link.pushedAt !== undefined && { pushedAt: link.pushedAt }),
+        ...(link.pulledAt !== undefined && { pulledAt: link.pulledAt }),
+        ...(nextEnvHashes && { hashes: nextEnvHashes }),
+      },
+    };
+    mergedTopHashes = nextEnvHashes;
+  }
+
   const merged: ProjectTargetLink = {
     ...prev,
     ...link,
     target,
     apiUrl: normalizeApiUrl(link.apiUrl),
-    hashes: link.hashes ? { ...prev?.hashes, ...link.hashes } : prev?.hashes,
+    ...(mergedTopHashes ? { hashes: mergedTopHashes } : {}),
+    ...(resolvedEnvs ? { envs: resolvedEnvs } : {}),
   };
   existing[target] = merged;
   atomicWriteJson(

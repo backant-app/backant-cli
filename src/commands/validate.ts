@@ -379,11 +379,48 @@ function checkRuntimePitfalls(
       "Backant models return `id` (string), never `_id` (e.g. use `created.data.id`)."
     );
   }
+  if (
+    /\bctx\.models\.\w+\.(?:find|findOne|updateOne|updateMany|deleteOne|deleteMany)\s*\(\s*\{\s*_id\s*:/.test(
+      code
+    )
+  ) {
+    addError(
+      ctx,
+      filePath,
+      "Backant models query by `id` (or `findOneById(id)`), not MongoDB `_id`."
+    );
+  }
   if (/\bctx\.jobs\.run\b/.test(code) && /\b(?:job|jobResult|runResult)\.(?:id|jobRunId)\b/.test(code)) {
     addError(
       ctx,
       filePath,
       "ctx.jobs.run() returns `{ jobId, status?, result? }`, not `.id` or `.jobRunId`."
+    );
+  }
+  if (
+    /\bctx\.assets\.getSignedUrl\b/.test(code) &&
+    /\bctx\.models\.\w+\.(?:create|createMany|updateOne|updateMany)\b/.test(code) &&
+    /\b[a-zA-Z0-9_]*[sS]ignedUrl\b/.test(code)
+  ) {
+    addWarning(
+      ctx,
+      filePath,
+      "Avoid persisting ctx.assets.getSignedUrl() URLs in database models — presigned URLs expire (default 24h, max 7d) and are env-scoped. Store only `assetId` and call ctx.assets.getSignedUrl(assetId) on read."
+    );
+  }
+  const envMatch = code.match(/\bprocess\.env\.([A-Za-z_][A-Za-z0-9_]*)\b/);
+  if (envMatch && envMatch[1] !== "NODE_ENV") {
+    addWarning(
+      ctx,
+      filePath,
+      `process.env.${envMatch[1]} is empty inside Backant's sandbox. Use ctx.secrets.get("${envMatch[1]}") (or "$secret:${envMatch[1]}" in config.ts secretBindings).`
+    );
+  }
+  if (/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\b|\/envs\/dev\/assets\//.test(code)) {
+    addWarning(
+      ctx,
+      filePath,
+      "Hardcoded localhost or `/envs/dev/assets/` URL detected; this will fail in staging/prod. Use relative paths, ctx.assets.getSignedUrl(assetId), or env secrets."
     );
   }
 }
@@ -625,6 +662,8 @@ function validateJob(
     addError(ctx, `jobs/${jobId}/job.ts`, rawDbViolation.message);
     return false;
   }
+
+  checkRuntimePitfalls(content, `jobs/${jobId}/job.ts`, ctx);
 
   return true;
 }
@@ -2023,6 +2062,8 @@ function validateFlowActionCode(
     );
     return false;
   }
+
+  checkRuntimePitfalls(trimmed, nodeLabel, ctx);
 
   const rawDbViolation = inspectRawDbUsage(trimmed);
   if (rawDbViolation) {

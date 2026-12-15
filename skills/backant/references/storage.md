@@ -308,6 +308,12 @@ backant storage signed-url <assetId> --env prod --download
 backant storage download <assetId> --env prod -o ./out.png
 backant storage quota --env prod
 backant storage delete <assetId> --env dev
+
+# Sync seed/content model records and their referenced assets between environments (e.g. dev -> prod)
+backant data sync --from dev --to prod --models TopicLesson,Course --dry-run
+backant data sync --from dev --to prod --models TopicLesson,Course
 ```
+
+> **Never persist presigned URLs in database records:** Store only `assetId` in your models and call `ctx.assets.getSignedUrl(assetId)` on read; presigned URLs expire (default 24h, max 7d) and are scoped to their source environment.
 
 Platform admins can inspect global R2 status and run safe legacy migrations via `backant admin storage status|health|cors-sync|migrate`.

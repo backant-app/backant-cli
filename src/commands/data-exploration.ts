@@ -472,5 +472,101 @@ exportCommand
   .option("--include-sensitive", "Include sensitive fields without redaction (for full backups)", false)
   .action(dataExport);
 
+async function dataSync(
+  options: Options & {
+    from?: string;
+    to?: string;
+    models?: string;
+    allModels?: boolean;
+    assets?: string;
+    allAssets?: boolean;
+    noAssets?: boolean;
+    mode?: string;
+    dryRun?: boolean;
+  }
+) {
+  const fromEnv = (options.from || "dev").trim();
+  const toEnv = (options.to || "").trim();
+  if (!toEnv) {
+    throw new Error("--to <env> is required (e.g. --from dev --to prod).");
+  }
+  if (!["dev", "staging", "prod"].includes(fromEnv) || !["dev", "staging", "prod"].includes(toEnv)) {
+    throw new Error("--from and --to must be one of: dev, staging, prod.");
+  }
+  if (fromEnv === toEnv) {
+    throw new Error("--from and --to must be different environments.");
+  }
+
+  const ctx = await withServer({ ...options, env: fromEnv });
+  const models = options.models
+    ? options.models.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const assetIds = options.assets
+    ? options.assets.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
+  if (!models?.length && !options.allModels && !assetIds?.length && !options.allAssets) {
+    throw new Error(
+      "Specify --models <ModelA,ModelB>, --all-models, --assets <id1,id2>, or --all-assets."
+    );
+  }
+
+  const res = await request<ApiResponse>(ctx, "/system/snapshot/sync-data", {
+    method: "POST",
+    body: JSON.stringify({
+      serverId: ctx.serverId,
+      fromEnv,
+      toEnv,
+      ...(models?.length ? { models } : {}),
+      ...(options.allModels ? { allModels: true } : {}),
+      ...(assetIds?.length ? { assetIds } : {}),
+      ...(options.allAssets ? { includeAllAssets: true } : {}),
+      includeReferencedAssets: !options.noAssets,
+      mode: options.mode || "upsert",
+      dryRun: Boolean(options.dryRun),
+    }),
+  });
+
+  if (options.json) {
+    console.log(JSON.stringify(res.data, null, 2));
+    return;
+  }
+
+  const data = res.data || {};
+  const prefix = data.dryRun ? "[dry-run] " : "";
+  console.log(`${prefix}Synced ${data.fromEnv} -> ${data.toEnv} (mode: ${data.mode})`);
+  for (const m of data.models || []) {
+    console.log(
+      `  Model ${m.modelName}: source=${m.sourceCount} inserted=${m.inserted} updated=${m.updated} skipped=${m.skipped} deleted=${m.deleted}`
+    );
+  }
+  const a = data.assets || {};
+  console.log(
+    `  Assets: requested=${a.requested ?? 0} copied=${a.copied ?? 0} reused=${a.reused ?? 0} missing=${(a.missing || []).length}`
+  );
+  if (Array.isArray(a.missing) && a.missing.length > 0) {
+    console.log(`  Missing source assets: ${a.missing.join(", ")}`);
+  }
+}
+
+const syncCommand = addTargetOptions(
+  dataCommand
+    .command("sync")
+    .description("Sync selected model records and referenced assets between environments (e.g. dev -> prod)")
+    .option("--server <id-or-name>", "Target server ID or accessible server name")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Print structured JSON output")
+    .option("--from <env>", "Source environment: dev, staging, or prod", "dev")
+    .option("--to <env>", "Target environment: dev, staging, or prod")
+    .option("--models <names>", "Comma-separated model names to sync (e.g. TopicLesson,Course)")
+    .option("--all-models", "Sync all models from the source environment", false)
+    .option("--assets <ids>", "Comma-separated asset IDs to sync")
+    .option("--all-assets", "Sync all active assets from the source environment", false)
+    .option("--no-assets", "Do not automatically copy asset-* IDs referenced in synced records")
+    .option("--mode <mode>", "Conflict mode: upsert, insert_missing, or replace", "upsert")
+    .option("--dry-run", "Preview counts without writing to the target environment", false)
+);
+syncCommand.action(dataSync);
+
 // Register as a sibling command: `backant data ...`.
 export const liveDataCommand = dataCommand;

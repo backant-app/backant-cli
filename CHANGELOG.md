@@ -4,6 +4,15 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.17] - 2026-12-15
+
+### Added
+- **Environment Data & Asset Sync (`backant data sync`)**:
+  - Added `backant data sync --from <env> --to <env> --models <names>` (with `--all-models`, `--assets`, `--all-assets`, `--no-assets`, `--mode upsert|insert_missing|replace`, and `--dry-run`) to copy seed/content records and referenced `asset-*` files across environments with automatic asset ID remapping.
+- **Expanded Runtime & Deploy Pitfall Checks (`backant validate` & `SKILL.md`)**:
+  - Extended `checkRuntimePitfalls()` to routes, jobs, and flow action nodes: catches `{ _id: ... }` query filters as errors and warns on persisting `ctx.assets.getSignedUrl()` URLs in DB models, hardcoded `localhost` / `/envs/dev/assets/` URLs, and `process.env.*` usage inside sandboxed code.
+  - Added the **Common Pitfalls (Avoid These)** checklist to `skills/backant/SKILL.md` and `references/storage.md`.
+
 ## [0.7.16] - 2026-12-15
 
 ### Fixed

@@ -10,6 +10,7 @@ import {
 import {
   readProjectTargets,
   registerLocalProject,
+  type TargetHashes,
 } from "../utils/project-registry.js";
 import {
   canonicalizeWorkspace,
@@ -167,7 +168,10 @@ export async function pullCommand(
   // 2. Check project
   const snapshotFile = loadSnapshotFile(projectRoot);
   const targetLink = readProjectTargets(projectRoot)[connection.target];
-  const targetServerId = targetLink?.serverId || snapshotFile?.serverId;
+  const targetServerId =
+    targetLink?.envs?.[resolvedEnv]?.serverId ||
+    targetLink?.serverId ||
+    snapshotFile?.serverId;
 
   if (!targetServerId) {
     console.error("✖ No snapshot file found or missing serverId");
@@ -211,6 +215,7 @@ export async function pullCommand(
   const autoFormat = config?.autoFormat !== false; // Default to true
 
   let hasErrors = false;
+  const pulledHashes: TargetHashes = {};
 
   for (const dom of domainsToPull) {
     try {
@@ -224,18 +229,29 @@ export async function pullCommand(
         resolvedEnv
       );
 
+      if (
+        (dom === "routes" || dom === "actions" || dom === "jobs" || dom === "models") &&
+        result.currentHash
+      ) {
+        pulledHashes[dom] = result.currentHash;
+      }
+      if (result.algorithmHash) {
+        pulledHashes.algorithm = result.algorithmHash;
+      }
+
       // Update snapshot for this domain
       existingSnapshot = {
         ...existingSnapshot,
         snapshotFormatVersion: existingSnapshot.snapshotFormatVersion || 1,
+        env: resolvedEnv,
         ...(dom === "applicationAuth"
           ? {
               applicationAuth: Array.isArray(result.snapshot) && result.snapshot.length > 0 ? result.snapshot[0] : undefined,
             }
           : { [dom]: result.snapshot }),
         hashes: {
-          ...existingSnapshot.hashes,
-          ...(dom !== "flows" && { [dom]: result.currentHash }),
+          ...((existingSnapshot as any).env === resolvedEnv ? existingSnapshot.hashes : undefined),
+          ...(dom !== "flows" && result.currentHash ? { [dom]: result.currentHash } : {}),
           algorithm: result.algorithmHash,
         },
       };
@@ -322,7 +338,7 @@ export async function pullCommand(
         tenantId: connection.tenantId,
         email: connection.email,
         pulledAt: new Date().toISOString(),
-        hashes: existingSnapshot.hashes,
+        ...(Object.keys(pulledHashes).length > 0 ? { hashes: pulledHashes } : {}),
       },
     });
   } catch {

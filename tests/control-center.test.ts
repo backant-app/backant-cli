@@ -11,6 +11,7 @@ import {
 import {
   discoverBackantProjectsInDir,
   findBackantProjectRoot,
+  getTargetEnvHashes,
   readLocalProjectSummary,
   readProjectTargets,
   writeProjectTargetLink,
@@ -76,6 +77,35 @@ describe("dashboard URL mapping & project target links", () => {
       assert.equal(summary.name, "demo-app");
       assert.equal(summary.counts.routes, 1);
       assert.equal(summary.targets.length, 2);
+
+      // Same target ("cloud") with multiple envs ("dev" vs "prod") isolates hashes per env
+      writeProjectTargetLink(projectDir, "cloud", {
+        apiUrl: "https://api.backant.app",
+        serverId: "server-prod-1",
+        env: "dev",
+        hashes: { routes: "hash-cloud-dev-r" },
+      });
+      assert.equal(getTargetEnvHashes(projectDir, "cloud", "dev")?.routes, "hash-cloud-dev-r");
+      assert.equal(getTargetEnvHashes(projectDir, "cloud", "prod")?.routes, "hash-prod-r");
+
+      // Legacy targets.json without `envs` falls back only for matching `link.env || "dev"`
+      const legacyTargetsPath = path.join(projectDir, ".bestudio", "targets.json");
+      fs.writeFileSync(
+        legacyTargetsPath,
+        JSON.stringify({
+          version: 1,
+          targets: {
+            cloud: {
+              target: "cloud",
+              apiUrl: "https://api.backant.app",
+              env: "dev",
+              hashes: { routes: "legacy-dev-r" },
+            },
+          },
+        })
+      );
+      assert.equal(getTargetEnvHashes(projectDir, "cloud", "dev")?.routes, "legacy-dev-r");
+      assert.equal(getTargetEnvHashes(projectDir, "cloud", "prod"), undefined);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
