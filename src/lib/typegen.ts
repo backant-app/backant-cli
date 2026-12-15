@@ -346,8 +346,8 @@ interface BackantJobs {
   run<TPayload = Record<string, any>>(
     jobId: ${jobIdUnion},
     payload?: TPayload,
-    options?: { delayMs?: number; idempotencyKey?: string }
-  ): Promise<{ jobRunId: string; jobId: string; status: string }>;
+    options?: { maxAttempts?: number; wait?: boolean; timeoutMs?: number; pollIntervalMs?: number }
+  ): Promise<{ jobId: string; status?: string; result?: any; readonly id?: never; readonly jobRunId?: never }>;
 }
 
 interface BackantRequestFile {

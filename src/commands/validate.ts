@@ -379,6 +379,13 @@ function checkRuntimePitfalls(
       "Backant models return `id` (string), never `_id` (e.g. use `created.data.id`)."
     );
   }
+  if (/\bctx\.jobs\.run\b/.test(code) && /\b(?:job|jobResult|runResult)\.(?:id|jobRunId)\b/.test(code)) {
+    addError(
+      ctx,
+      filePath,
+      "ctx.jobs.run() returns `{ jobId, status?, result? }`, not `.id` or `.jobRunId`."
+    );
+  }
 }
 
 function validateConfigFile(
