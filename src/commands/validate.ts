@@ -13,6 +13,7 @@ import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { scanLibFilesMap } from "../utils/lib-scanner.js";
 import {
   compileSandboxUnit,
+  mapWithConcurrency,
   validateSandboxUnitGraph,
   type SandboxUnitKind,
 } from "@backant-app/sandbox-compiler";
@@ -2687,14 +2688,20 @@ async function runBundleParityChecks(
     collectFlowNodes(f.filePath.replace(/\\/g, "/"), f.flow?.nodes);
   }
 
-  for (const u of units) {
-    const compiled = await compileSandboxUnit({
+  const BUNDLE_PARITY_CONCURRENCY = 6;
+  const compiledUnits = await mapWithConcurrency(units, BUNDLE_PARITY_CONCURRENCY, (u) =>
+    compileSandboxUnit({
       entryPath: u.entryPath,
       entryCode: u.entryCode,
       libFiles,
       unitKind: u.unitKind,
       wrapBareExpression: true,
-    });
+    })
+  );
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    const compiled = compiledUnits[i];
+    if (!u || !compiled) continue;
     if (!compiled.success) {
       result.errors.push({
         path: u.entryPath,

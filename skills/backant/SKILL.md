@@ -52,7 +52,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Push & deploy policy
 
-- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation.
+- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation. If `backant validate` already succeeded in this session, pass `--skip-validate` so push does not run that local validation a second time.
 - For production environments (`--env prod`), request explicit confirmation by default. However, if the user has explicitly authorized production pushes for the current task or workflow, do not ask again.
 - Never infer the target environment. `--env` selects the environment; it does not select the server.
 - The CLI defaults to Backant Cloud. Check `backant push --help` for the current options before pushing.

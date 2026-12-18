@@ -246,6 +246,7 @@ function assertValidEnv(env: string): asserts env is PushEnv {
 
 export interface PushCommandOptions {
   force?: boolean;
+  skipValidate?: boolean;
   local?: boolean;
   staging?: boolean;
   env?: string;
@@ -754,15 +755,19 @@ export async function pushCommand(
     }
   }
 
-  // 4. Run validation
-  console.log("🔍 Validating project...");
-  const isValid = runValidate(
-    projectRoot,
-    deps?.validateProject ?? validateProject
-  );
-  if (!isValid) {
-    console.error("✖ Validation failed. Fix errors before push.");
-    process.exit(1);
+  // 4. Run validation (skippable when `backant validate` already ran)
+  if (options.skipValidate) {
+    console.log("⏭ Skipping local validation (--skip-validate)");
+  } else {
+    console.log("🔍 Validating project...");
+    const isValid = runValidate(
+      projectRoot,
+      deps?.validateProject ?? validateProject
+    );
+    if (!isValid) {
+      console.error("✖ Validation failed. Fix errors before push.");
+      process.exit(1);
+    }
   }
 
   // 5. Generate snapshot
@@ -1128,6 +1133,10 @@ export const pushCommandDefinition = addTargetOptions(
     )
     .option("--force", "Bypass canonical format check")
     .option(
+      "--skip-validate",
+      "Skip local validation (e.g. when backant validate was already run)"
+    )
+    .option(
       "--env <env>",
       "Environment on the selected target (default: BESTUDIO_ENV or dev)"
     )
@@ -1150,6 +1159,7 @@ export const pushCommandDefinition = addTargetOptions(
 Examples:
   backant validate
   backant push --env prod
+  backant push --env dev --skip-validate
   backant push --staging --env dev
 
 Cloud (production) is the default target.

@@ -1,6 +1,6 @@
 {
   "name": "backant-cli",
-  "version": "0.7.17",
+  "version": "0.7.18",
   "description": "Official CLI and Model Context Protocol (MCP) server for Backant — Build with Backant. Own your backend.",
   "license": "MIT",
   "mcpName": "io.github.backant-app/backant-cli",
@@ -48,7 +48,7 @@
     "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
   },
   "dependencies": {
-    "@backant-app/sandbox-compiler": "^0.1.0",
+    "@backant-app/sandbox-compiler": "^0.1.1",
     "commander": "^12.0.0",
     "typescript": "^5.4.0"
   },

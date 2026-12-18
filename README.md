@@ -142,6 +142,7 @@ backant export --json                    # machine-readable export & verificatio
 ```bash
 backant push                             # validate, compile snapshot, and deploy
 backant push --env prod                  # deploy to production environment
+backant push --env dev --skip-validate   # skip the second local validate after `backant validate`
 backant pull [domain]                    # pull Studio changes back to Git (routes|actions|jobs|models|flows|applicationAuth)
 backant format [domain]                  # format definitions into canonical Backant layout
 backant snapshot --out snapshot.json     # compile a single-file JSON definition snapshot
