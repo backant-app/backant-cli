@@ -481,7 +481,7 @@ type DataTransferOptions = Options & {
   where?: string;
   includeRelated?: boolean;
   allModels?: boolean;
-  assets?: string;
+  assets?: string | boolean;
   allAssets?: boolean;
   noAssets?: boolean;
   mode?: string;
@@ -647,9 +647,11 @@ async function runDataTransfer(options: DataTransferOptions, isClonePreset: bool
   const excludeModels = options.excludeModels
     ? options.excludeModels.split(",").map((s) => s.trim()).filter(Boolean)
     : undefined;
-  const assetIds = options.assets
-    ? options.assets.split(",").map((s) => s.trim()).filter(Boolean)
-    : undefined;
+  const copyAssets = options.assets !== false && !options.noAssets;
+  const assetIds =
+    typeof options.assets === "string"
+      ? options.assets.split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined;
   const where = parseWhereOption(options.where);
 
   if (!isClonePreset && !models?.length && !options.allModels && !assetIds?.length && !options.allAssets) {
@@ -678,11 +680,11 @@ async function runDataTransfer(options: DataTransferOptions, isClonePreset: bool
     ...(excludeModels?.length ? { excludeModels } : {}),
     ...(where ? { where } : {}),
     ...(options.includeRelated ? { includeRelated: true } : {}),
-    ...(isClonePreset ? { allModels: !models?.length, includeAllAssets: !options.noAssets } : {}),
+    ...(isClonePreset ? { allModels: !models?.length, includeAllAssets: copyAssets } : {}),
     ...(options.allModels ? { allModels: true } : {}),
     ...(assetIds?.length ? { assetIds } : {}),
     ...(options.allAssets ? { includeAllAssets: true } : {}),
-    includeReferencedAssets: !options.noAssets,
+    includeReferencedAssets: copyAssets,
     mode: options.mode || (isClonePreset ? "replace" : "upsert"),
     anonymize: anonymizeSetting,
     usersMode: options.users || "preserve",

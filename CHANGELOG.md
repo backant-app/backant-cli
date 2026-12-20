@@ -4,6 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.21] - 2026-12-20
+
+### Fixed
+- **`backant data clone` Asset Flag Handling (`--no-assets`)**:
+  - Fixed `TypeError: options.assets.split is not a function` when running `backant data clone` with assets enabled (Commander's `--no-assets` sets `options.assets = true` by default).
+
 ## [0.7.20] - 2026-12-20
 
 ### Added
