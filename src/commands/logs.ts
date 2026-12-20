@@ -11,6 +11,7 @@ export type LogOptions = Options & {
   end?: string;
   page?: string;
   pageSize?: string;
+  model?: string;
 };
 
 const validSince = new Set(["30m", "1h", "24h", "7d", "30d"]);
@@ -100,6 +101,104 @@ function sharedOptions(command: Command): Command {
   );
 }
 
+export async function fetchAiLogs(options: LogOptions) {
+  const { serverId, env, page, logs, pagination } = await fetchExecutionLogs(options);
+  const modelFilter = options.model?.trim().toLowerCase();
+
+  const calls: Array<{
+    executionId: string;
+    actionId: string;
+    startTime?: string;
+    provider?: string;
+    model?: string;
+    fallbackFrom?: string;
+    status?: string;
+    latencyMs?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    cachedTokens?: number;
+    costUsd?: number;
+    error?: string;
+  }> = [];
+
+  for (const log of logs) {
+    const aiCalls = Array.isArray(log?.aiCalls) ? log.aiCalls : [];
+    for (const c of aiCalls) {
+      if (
+        modelFilter &&
+        !String(c.model || "").toLowerCase().includes(modelFilter) &&
+        !String(c.provider || "").toLowerCase().includes(modelFilter)
+      ) {
+        continue;
+      }
+      if (options.errors && c.status !== "error" && !c.error) {
+        continue;
+      }
+      calls.push({
+        executionId: log.executionId,
+        actionId: log.actionId,
+        startTime: log.startTime,
+        provider: c.provider,
+        model: c.model,
+        ...(c.fallbackFrom ? { fallbackFrom: c.fallbackFrom } : {}),
+        status: c.status,
+        latencyMs: c.latencyMs,
+        promptTokens: c.usage?.promptTokens,
+        completionTokens: c.usage?.completionTokens,
+        cachedTokens: c.usage?.cachedTokens,
+        costUsd: c.usage?.costUsd,
+        ...(c.error ? { error: c.error } : {}),
+      });
+    }
+  }
+
+  const totalCostUsd = calls.reduce((acc, c) => acc + (c.costUsd || 0), 0);
+  const totalTokens = calls.reduce(
+    (acc, c) => acc + (c.promptTokens || 0) + (c.completionTokens || 0),
+    0
+  );
+  const errorCount = calls.filter((c) => c.status === "error" || Boolean(c.error)).length;
+
+  return {
+    serverId,
+    env,
+    page,
+    summary: {
+      totalCalls: calls.length,
+      errorCount,
+      totalTokens,
+      totalCostUsd,
+    },
+    calls,
+    pagination,
+  };
+}
+
+async function listAiLogs(options: LogOptions): Promise<void> {
+  try {
+    const result = await fetchAiLogs(options);
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    const { summary, calls, env } = result;
+    console.log(
+      `AI calls (${env}) — ${summary.totalCalls} call(s), ${summary.errorCount} error(s), ${summary.totalTokens} tok, $${summary.totalCostUsd.toFixed(4)}`
+    );
+    for (const c of calls) {
+      const dur = c.latencyMs !== undefined ? `${(c.latencyMs / 1000).toFixed(2)}s` : "—";
+      const cost = c.costUsd !== undefined ? `$${c.costUsd.toFixed(4)}` : "—";
+      const status = c.error ? "ERROR" : c.status || "ok";
+      console.log(
+        `  ${c.startTime || "—"} | ${status} | ${c.model || c.provider || "ai"} | ${dur} | ${cost} | ${c.executionId}${c.error ? ` — ${c.error}` : ""}`
+      );
+    }
+    if (!calls.length) console.log("  No AI calls found in the selected window.");
+  } catch (error) {
+    fail(error);
+  }
+}
+
 const logsCommand = new Command("logs")
   .description("Inspect stored action execution logs (read-only)")
   .addHelpText("after", `
@@ -120,5 +219,12 @@ listCommand.option("--since <duration>", "Time window: 30m, 1h, 24h, 7d, 30d")
   .action(listLogs);
 sharedOptions(logsCommand.command("get <executionId>").description("Show one execution log"))
   .action(getLog);
+sharedOptions(logsCommand.command("ai").description("Inspect AI model calls, token usage, cache hits, and USD costs"))
+  .option("--since <duration>", "Time window: 30m, 1h, 24h, 7d, 30d")
+  .option("--errors", "Only failed AI calls")
+  .option("--model <filter>", "Filter by model or provider substring")
+  .option("--page <number>", "Page number", "1")
+  .option("--page-size <number>", "Records per page (max 100)", "50")
+  .action(listAiLogs);
 
 export { logsCommand };

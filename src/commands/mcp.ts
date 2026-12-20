@@ -7,7 +7,8 @@ import { generateSnapshot } from "./snapshot.js";
 import { readSkillDocument } from "./skill.js";
 import { buildUnifiedOverview } from "./overview.js";
 import { exportModelDataForMcp, withServer } from "./data-exploration.js";
-import { fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
+import { fetchAiLogs, fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
+import { runAiCompare } from "./ai.js";
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -180,6 +181,69 @@ export const MCP_TOOLS = [
       required: ["executionId"],
       properties: {
         executionId: { type: "string", description: "Execution ID to inspect." },
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_logs_ai",
+    description:
+      "Inspect AI model calls (provider, model, token usage, cache hits, USD cost, latency, errors) from recent execution logs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        since: {
+          type: "string",
+          enum: ["30m", "1h", "24h", "7d", "30d"],
+          description: "Relative time window.",
+        },
+        errors: {
+          type: "boolean",
+          description: "Only return failed AI calls.",
+        },
+        model: {
+          type: "string",
+          description: "Filter by model or provider substring.",
+        },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_ai_compare",
+    description:
+      "Replay a recorded FlowRun AI span against multiple models in parallel (side-effect-free) and compare latency, tokens, costUsd, and schema validity.",
+    inputSchema: {
+      type: "object",
+      required: ["runId", "spanId", "models"],
+      properties: {
+        runId: { type: "string", description: "Durable FlowRun ID." },
+        spanId: { type: "string", description: "Recorded AICallSpan ID." },
+        models: {
+          type: "string",
+          description: "Comma-separated model IDs (e.g. gemini/gemini-2.5-flash,qwen/qwen3-flash).",
+        },
+        logicalNodePath: { type: "string", description: "Optional logicalNodePath filter." },
+        temperature: { type: "string", description: "Optional override temperature (0..2)." },
+        thinking: { type: "string", description: "Optional override thinking level." },
         server: { type: "string", description: "Target server ID or name." },
         env: {
           type: "string",
@@ -494,6 +558,31 @@ export async function callMcpTool(
           env: args.env,
           ...(typeof args.url === "string" && args.url ? { url: args.url } : {}),
           ...(typeof args.token === "string" && args.token ? { token: args.token } : {}),
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_logs_ai": {
+        const data = await fetchAiLogs({
+          server: args.server,
+          env: args.env,
+          since: args.since,
+          errors: Boolean(args.errors),
+          model: args.model,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_ai_compare": {
+        const data = await runAiCompare({
+          runId: String(args.runId || ""),
+          spanId: String(args.spanId || ""),
+          models: String(args.models || ""),
+          logicalNodePath: args.logicalNodePath,
+          temperature: args.temperature,
+          thinking: args.thinking,
+          server: args.server,
+          env: args.env,
           ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
         });
         return textResult(data);

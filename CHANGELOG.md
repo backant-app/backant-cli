@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.25] - 2026-12-21
+
+### Added
+- **AI Model Compare & AI Logs (CLI + MCP)**:
+  - `backant ai compare --run-id <runId> --span-id <spanId> --models <m1,m2,...>` replays a recorded FlowRun `AICallSpan` against multiple models in parallel (side-effect-free) and compares latency, token usage, cache hits, USD cost, and JSON Schema validity.
+  - `backant logs ai [--since 24h] [--errors] [--model <filter>]` inspects AI model calls, token usage, cache hits, and USD costs from execution logs.
+  - Added `backant_ai_compare` and `backant_logs_ai` tools to `backant mcp`.
+
 ## [0.7.24] - 2026-12-21
 
 ### Added
