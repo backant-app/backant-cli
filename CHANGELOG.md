@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.24] - 2026-12-21
+
+### Added
+- **Unified AI Runtime (`ctx.services.ai`), `ctx.step`, & Standalone AI Exporter**:
+  - `backant types` now generates full TypeScript declarations for `ctx.services.ai` (`generateText`, `generateObject` with compile-time `InferJsonSchema<TSchema>`, `streamText`, sectioned pop-free `speech`, `embed`, multimodal `{ assetId }` parts, `fallback`, and `cache`) and sub-node `ctx.step(name, fn)`.
+  - `backant export` now emits standalone `src/lib/ai.ts` (`createAiAdapter` with provider routing, cost calculation, Redis/in-memory prompt cache hashing, `generateObject` JSON Schema repair, and sectioned PCM16 raised-cosine fade + silence speech stitching).
+  - Updated `skills/backant/` agent instructions with `ctx.services.ai.*`, `ctx.step`, and Studio Workflows AI X-Ray & Replay-with-Override workflows.
+
 ## [0.7.23] - 2026-12-20
 
 ### Added
