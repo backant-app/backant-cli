@@ -27,7 +27,8 @@ describe("data exploration helpers", () => {
     assert.deepEqual(redactDocument({ _id: "mongo-id", data: { id: "logical-id", title: "ok", email: "private", apiKey: "private" } }), {
       _id: "mongo-id", data: { id: "logical-id", title: "ok", email: "[REDACTED]", apiKey: "[REDACTED]" },
     });
-    assert.deepEqual(redactDocument({ data: { name: "private" } }), { data: { name: "[REDACTED]" } });
+    assert.deepEqual(redactDocument({ data: { name: "Algebra 101" } }), { data: { name: "Algebra 101" } });
+    assert.deepEqual(redactDocument({ data: { fullName: "private" } }), { data: { fullName: "[REDACTED]" } });
     assert.deepEqual(redactDocument({ data: { custom: "private" } }, { fields: [{ name: "custom", sensitive: true }] }), {
       data: { custom: "[REDACTED]" },
     });

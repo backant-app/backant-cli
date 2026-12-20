@@ -22,7 +22,7 @@ const sensitiveName = /(password|passwd|secret|token|api.?key|authorization|cook
 
 function isSensitiveField(name: string): boolean {
   const normalized = name.replace(/[^a-z0-9]/gi, "").toLowerCase();
-  return sensitiveName.test(name) || ["name", "fullname", "firstname", "lastname"].includes(normalized);
+  return sensitiveName.test(name) || ["fullname", "firstname", "lastname"].includes(normalized);
 }
 
 function projectServerId(): string | undefined {
@@ -488,6 +488,8 @@ type DataTransferOptions = Options & {
   anonymize?: boolean;
   anonymizeFields?: string;
   users?: string;
+  mapUser?: string[];
+  autoMapUsers?: boolean;
   dryRun?: boolean;
   async?: boolean;
   approvalToken?: string;
@@ -608,10 +610,13 @@ function printTransferResult(data: any) {
       `  Model ${m.modelName}: source=${m.sourceCount} inserted=${m.inserted} updated=${m.updated} skipped=${m.skipped} deleted=${m.deleted}`
     );
   }
-  if (data.users && data.users.mode !== "preserve") {
-    console.log(
-      `  Users (${data.users.mode}): source=${data.users.sourceCount} inserted=${data.users.inserted} updated=${data.users.updated} skipped=${data.users.skipped}`
-    );
+  if (data.users) {
+    const mappedCount = Object.keys(data.users.mappedUserIds || {}).length;
+    if (data.users.mode !== "preserve" || mappedCount > 0) {
+      console.log(
+        `  Users (${data.users.mode}): source=${data.users.sourceCount} inserted=${data.users.inserted} updated=${data.users.updated} skipped=${data.users.skipped} mappedIds=${mappedCount}`
+      );
+    }
   }
   const a = data.assets || {};
   console.log(
@@ -672,6 +677,17 @@ async function runDataTransfer(options: DataTransferOptions, isClonePreset: bool
         ? { enabled: options.anonymize !== false, fields: anonymizeFields }
         : Boolean(options.anonymize);
 
+  const userIdMap: Record<string, string> = {};
+  for (const raw of options.mapUser || []) {
+    for (const pair of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+      const eqIdx = pair.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === pair.length - 1) {
+        throw new Error(`Invalid --map-user entry "${pair}". Use <sourceUserId>=<targetUserId>.`);
+      }
+      userIdMap[pair.slice(0, eqIdx).trim()] = pair.slice(eqIdx + 1).trim();
+    }
+  }
+
   const payload: Record<string, unknown> = {
     serverId: ctx.serverId,
     fromEnv,
@@ -688,6 +704,12 @@ async function runDataTransfer(options: DataTransferOptions, isClonePreset: bool
     mode: options.mode || (isClonePreset ? "replace" : "upsert"),
     anonymize: anonymizeSetting,
     usersMode: options.users || "preserve",
+    ...(Object.keys(userIdMap).length > 0 ? { userIdMap } : {}),
+    ...(options.autoMapUsers !== undefined
+      ? { autoMapUsers: options.autoMapUsers }
+      : isClonePreset
+        ? { autoMapUsers: true }
+        : {}),
     dryRun: Boolean(options.dryRun),
     async: Boolean(options.async),
     ...(options.approvalToken ? { approvalToken: options.approvalToken } : {}),
@@ -788,6 +810,8 @@ const syncCommand = addTargetOptions(
     .option("--anonymize", "Deterministically anonymize PII fields (email, phone, fullName, ip, etc.)")
     .option("--anonymize-fields <fields>", "Comma-separated custom PII field names to anonymize")
     .option("--users <mode>", "applicationUsers handling: preserve, anonymize, or sync", "preserve")
+    .option("--map-user <mapping>", "Remap user IDs (<fromUserId>=<toUserId>, repeatable)", (v, acc: string[] = []) => [...acc, v], [])
+    .option("--auto-map-users", "Automatically remap matching-email applicationUsers IDs", false)
     .option("--dry-run", "Preview counts without writing to the target environment", false)
     .option("--async", "Run as a background job and poll progress", false)
     .option("--approval-token <token>", "Signed backend approval challenge token")
@@ -812,6 +836,8 @@ const cloneCommand = addTargetOptions(
     .option("--no-anonymize", "Disable PII anonymization (triggers backend approval policy)")
     .option("--anonymize-fields <fields>", "Comma-separated custom PII field names to anonymize")
     .option("--users <mode>", "applicationUsers handling: preserve, anonymize, or sync", "preserve")
+    .option("--map-user <mapping>", "Remap user IDs (<fromUserId>=<toUserId>, repeatable)", (v, acc: string[] = []) => [...acc, v], [])
+    .option("--no-auto-map-users", "Disable automatic email-based applicationUsers ID remapping")
     .option("--dry-run", "Preview counts and policy checks without writing to target", false)
     .option("--async", "Run as a background job and poll progress", false)
     .option("--approval-token <token>", "Signed backend approval challenge token")

@@ -4,6 +4,16 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.22] - 2026-12-20
+
+### Added
+- **User ID Remapping (`--map-user`, `--no-auto-map-users`)**:
+  - `backant data clone` now defaults `autoMapUsers: true`, automatically remapping `prod` user IDs (e.g. `ownerUserId`) to matching-email `dev` accounts when `users: preserve` is active, and supports explicit `--map-user <fromId>=<toId>`.
+
+### Fixed
+- **Content `name` Display in `backant data list/query`**:
+  - Removed bare `name` from `isSensitiveField()` in `data-exploration` so `Workspace.name`, `Course.name`, and `Topic.name` are no longer displayed as `[REDACTED]`.
+
 ## [0.7.21] - 2026-12-20
 
 ### Fixed
