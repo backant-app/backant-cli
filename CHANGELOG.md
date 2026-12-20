@@ -4,6 +4,11 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.19] - 2026-12-20
+
+### Fixed
+- Synced `package-lock.json` (`@backant-app/sandbox-compiler@0.1.1`) for clean `npm ci` release builds.
+
 ## [0.7.18] - 2026-12-20
 
 ### Added
