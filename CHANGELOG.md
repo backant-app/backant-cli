@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.23] - 2026-12-20
+
+### Added
+- **Flow Concurrency & Rate-Limit Validation/Export + Replay Parity**:
+  - `backant validate` now validates `maxConcurrency` and `rateLimit` (`{ maxRequests, perMs }`) on `loop` and `parallel` nodes with full backend parity.
+  - `backant export` now emits `runWithConcurrencyAndPacing`, lexically isolated `loop`/`parallel` iteration scopes, and `POST /flows/runs/:runId/replay` in standalone `src/lib/flow-engine.ts`.
+  - Synced `skills/backant/` documentation for step-level Flow replay, `loop`/`parallel` concurrency & rate-limit policies, and execution waterfall spans.
+
 ## [0.7.22] - 2026-12-20
 
 ### Added
