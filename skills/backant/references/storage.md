@@ -309,6 +309,10 @@ backant storage download <assetId> --env prod -o ./out.png
 backant storage quota --env prod
 backant storage delete <assetId> --env dev
 
+# Clone prod -> dev safely (preserves dev test users, anonymizes PII, streams assets)
+backant data clone --from prod --to dev --dry-run
+backant data clone --from prod --to dev --where '{"workspaceId":"ws_1"}' --include-related
+
 # Sync seed/content model records and their referenced assets between environments (e.g. dev -> prod)
 backant data sync --from dev --to prod --models TopicLesson,Course --dry-run
 backant data sync --from dev --to prod --models TopicLesson,Course

@@ -4,6 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.20] - 2026-12-20
+
+### Added
+- **`backant data clone` & Extended `backant data sync`**:
+  - Added `backant data clone` (defaults `--from prod --to dev --mode replace --users preserve --anonymize`) and extended `backant data sync` with `--where`, `--exclude-models`, `--include-related`, `--anonymize` / `--no-anonymize`, `--anonymize-fields`, `--users <preserve|anonymize|sync>`, `--async` job polling, and two-step backend `--approval-token` / exit code `3` handshake.
+
 ## [0.7.19] - 2026-12-20
 
 ### Fixed

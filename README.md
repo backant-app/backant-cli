@@ -182,7 +182,7 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant format [domain]` | Format project definitions into canonical Backant structure |
 | `backant snapshot [--out <file>]` | Compile a single-file JSON definition snapshot |
 | `backant export [--out <dir>]` | Deterministically compile & self-verify a standalone Express + TypeScript + MongoDB + Zod backend (zero Backant runtime deps) |
-| `backant inspect` / `backant data` | Inspect live model schemas, query records, sync seed models & assets across envs (`backant data sync`), and export NDJSON (`backant data export`) |
+| `backant inspect` / `backant data` | Inspect live model schemas, query records, clone/sync models & assets across envs with PII anonymization (`backant data clone` / `sync`), and export NDJSON (`backant data export`) |
 | `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_inspect_project`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`, `backant_logs_list`, `backant_logs_get`, `backant_call_endpoint`) |
 | `backant logs` | Stream and filter action/flow execution logs and trace IDs |
 | `backant auth` | Configure application auth templates, BYOP email, and organizations |

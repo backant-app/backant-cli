@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseJsonOption, parseSort, redactDocument, scopedFilter, scopedSort } from "../src/commands/data-exploration.js";
+import { parseJsonOption, parseSort, parseWhereOption, redactDocument, scopedFilter, scopedSort } from "../src/commands/data-exploration.js";
 
 describe("data exploration helpers", () => {
   it("parses filters and translates model fields into the modelData data namespace", () => {
@@ -31,5 +31,12 @@ describe("data exploration helpers", () => {
     assert.deepEqual(redactDocument({ data: { custom: "private" } }, { fields: [{ name: "custom", sensitive: true }] }), {
       data: { custom: "[REDACTED]" },
     });
+  });
+
+  it("validates --where JSON filters for data clone and sync", () => {
+    assert.equal(parseWhereOption(undefined), undefined);
+    assert.deepEqual(parseWhereOption('{"workspaceId":"ws_1"}'), { workspaceId: "ws_1" });
+    assert.throws(() => parseWhereOption("[]"), /--where must be a JSON object/);
+    assert.throws(() => parseWhereOption("{bad-json"), /Invalid --where JSON/);
   });
 });

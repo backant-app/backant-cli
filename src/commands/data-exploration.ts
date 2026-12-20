@@ -2,6 +2,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline/promises";
 import { addTargetOptions, resolveConnection } from "../utils/connection.js";
 import { handleApiErrorResponse } from "../utils/api-client.js";
 
@@ -472,21 +473,163 @@ exportCommand
   .option("--include-sensitive", "Include sensitive fields without redaction (for full backups)", false)
   .action(dataExport);
 
-async function dataSync(
-  options: Options & {
-    from?: string;
-    to?: string;
-    models?: string;
-    allModels?: boolean;
-    assets?: string;
-    allAssets?: boolean;
-    noAssets?: boolean;
-    mode?: string;
-    dryRun?: boolean;
+type DataTransferOptions = Options & {
+  from?: string;
+  to?: string;
+  models?: string;
+  excludeModels?: string;
+  where?: string;
+  includeRelated?: boolean;
+  allModels?: boolean;
+  assets?: string;
+  allAssets?: boolean;
+  noAssets?: boolean;
+  mode?: string;
+  anonymize?: boolean;
+  anonymizeFields?: string;
+  users?: string;
+  dryRun?: boolean;
+  async?: boolean;
+  approvalToken?: string;
+};
+
+async function postSyncOrClone(
+  ctx: ReturnType<typeof context>,
+  endpoint: string,
+  payload: Record<string, unknown>
+): Promise<{
+  approvalRequired?: boolean;
+  approvalChallenge?: {
+    token: string;
+    expiresAt: string;
+    riskLevel: string;
+    summary: string;
+    reasons: string[];
+  };
+  error?: string;
+  data?: any;
+}> {
+  const response = await fetch(`${ctx.apiUrl}${endpoint}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${ctx.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  let body: any;
+  try {
+    body = await response.json();
+  } catch {
+    throw await handleApiErrorResponse({
+      response,
+      nonJson: true,
+      apiUrl: ctx.apiUrl,
+      accessToken: ctx.token,
+      command: process.argv[2] || "data",
+      method: "POST",
+      endpointPath: endpoint,
+    });
   }
-) {
-  const fromEnv = (options.from || "dev").trim();
-  const toEnv = (options.to || "").trim();
+
+  if (response.status === 409 && body?.code === "APPROVAL_REQUIRED") {
+    return {
+      approvalRequired: true,
+      approvalChallenge: body.approvalChallenge,
+      error: body.error,
+    };
+  }
+
+  if (!response.ok || body?.success === false) {
+    throw await handleApiErrorResponse({
+      response,
+      body,
+      apiUrl: ctx.apiUrl,
+      accessToken: ctx.token,
+      command: process.argv[2] || "data",
+      method: "POST",
+      endpointPath: endpoint,
+      defaultMessage: `BE Studio request failed (HTTP ${response.status}).`,
+    });
+  }
+
+  return { data: body.data };
+}
+
+async function pollCloneJob(
+  ctx: ReturnType<typeof context>,
+  jobId: string,
+  jsonMode?: boolean
+): Promise<any> {
+  while (true) {
+    const res = await request<ApiResponse>(
+      ctx,
+      `/system/snapshot/clone-jobs/${encodeURIComponent(jobId)}?serverId=${encodeURIComponent(ctx.serverId)}`
+    );
+    const job = res.data;
+    if (job.status === "completed") {
+      return job.result;
+    }
+    if (job.status === "failed") {
+      throw new Error(job.error || "Clone job failed");
+    }
+    if (!jsonMode) {
+      const p = job.progress || {};
+      console.log(
+        `  [${job.status}] phase=${p.phase || "running"} models=${p.processedModels ?? 0}/${p.totalModels ?? 0} records=${p.processedRecords ?? 0} assets=${p.copiedAssets ?? 0}`
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+export function parseWhereOption(raw?: string): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err: any) {
+    throw new Error(`Invalid --where JSON: ${err?.message || "parse error"}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("--where must be a JSON object (e.g. '{\"workspaceId\":\"ws_1\"}').");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function printTransferResult(data: any) {
+  const prefix = data.dryRun ? "[dry-run] " : "";
+  console.log(
+    `${prefix}Synced ${data.fromEnv} -> ${data.toEnv} (mode: ${data.mode}, users: ${data.usersMode || "preserve"}, anonymize: ${data.anonymizeEnabled ? `on (${data.anonymizedFieldsCount ?? 0} fields)` : "off"})`
+  );
+  for (const m of data.models || []) {
+    console.log(
+      `  Model ${m.modelName}: source=${m.sourceCount} inserted=${m.inserted} updated=${m.updated} skipped=${m.skipped} deleted=${m.deleted}`
+    );
+  }
+  if (data.users && data.users.mode !== "preserve") {
+    console.log(
+      `  Users (${data.users.mode}): source=${data.users.sourceCount} inserted=${data.users.inserted} updated=${data.users.updated} skipped=${data.users.skipped}`
+    );
+  }
+  const a = data.assets || {};
+  console.log(
+    `  Assets: requested=${a.requested ?? 0} copied=${a.copied ?? 0} reused=${a.reused ?? 0} missing=${(a.missing || []).length}`
+  );
+  if (Array.isArray(a.missing) && a.missing.length > 0) {
+    console.log(`  Missing source assets: ${a.missing.join(", ")}`);
+  }
+  if (data.policy?.decision === "approval_required" && data.dryRun) {
+    console.log(
+      `  Policy notice: Execution will require explicit approval (${(data.policy.reasons || []).join("; ")})`
+    );
+  }
+}
+
+async function runDataTransfer(options: DataTransferOptions, isClonePreset: boolean) {
+  const fromEnv = (options.from || (isClonePreset ? "prod" : "dev")).trim();
+  const toEnv = (options.to || (isClonePreset ? "dev" : "")).trim();
   if (!toEnv) {
     throw new Error("--to <env> is required (e.g. --from dev --to prod).");
   }
@@ -501,52 +644,125 @@ async function dataSync(
   const models = options.models
     ? options.models.split(",").map((s) => s.trim()).filter(Boolean)
     : undefined;
+  const excludeModels = options.excludeModels
+    ? options.excludeModels.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
   const assetIds = options.assets
     ? options.assets.split(",").map((s) => s.trim()).filter(Boolean)
     : undefined;
+  const where = parseWhereOption(options.where);
 
-  if (!models?.length && !options.allModels && !assetIds?.length && !options.allAssets) {
+  if (!isClonePreset && !models?.length && !options.allModels && !assetIds?.length && !options.allAssets) {
     throw new Error(
       "Specify --models <ModelA,ModelB>, --all-models, --assets <id1,id2>, or --all-assets."
     );
   }
 
-  const res = await request<ApiResponse>(ctx, "/system/snapshot/sync-data", {
-    method: "POST",
-    body: JSON.stringify({
-      serverId: ctx.serverId,
-      fromEnv,
-      toEnv,
-      ...(models?.length ? { models } : {}),
-      ...(options.allModels ? { allModels: true } : {}),
-      ...(assetIds?.length ? { assetIds } : {}),
-      ...(options.allAssets ? { includeAllAssets: true } : {}),
-      includeReferencedAssets: !options.noAssets,
-      mode: options.mode || "upsert",
-      dryRun: Boolean(options.dryRun),
-    }),
-  });
+  const anonymizeFields = options.anonymizeFields
+    ? options.anonymizeFields.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const anonymizeSetting =
+    options.anonymize === undefined && !anonymizeFields?.length
+      ? isClonePreset
+        ? true
+        : false
+      : anonymizeFields?.length
+        ? { enabled: options.anonymize !== false, fields: anonymizeFields }
+        : Boolean(options.anonymize);
+
+  const payload: Record<string, unknown> = {
+    serverId: ctx.serverId,
+    fromEnv,
+    toEnv,
+    ...(models?.length ? { models } : {}),
+    ...(excludeModels?.length ? { excludeModels } : {}),
+    ...(where ? { where } : {}),
+    ...(options.includeRelated ? { includeRelated: true } : {}),
+    ...(isClonePreset ? { allModels: !models?.length, includeAllAssets: !options.noAssets } : {}),
+    ...(options.allModels ? { allModels: true } : {}),
+    ...(assetIds?.length ? { assetIds } : {}),
+    ...(options.allAssets ? { includeAllAssets: true } : {}),
+    includeReferencedAssets: !options.noAssets,
+    mode: options.mode || (isClonePreset ? "replace" : "upsert"),
+    anonymize: anonymizeSetting,
+    usersMode: options.users || "preserve",
+    dryRun: Boolean(options.dryRun),
+    async: Boolean(options.async),
+    ...(options.approvalToken ? { approvalToken: options.approvalToken } : {}),
+  };
+
+  const endpoint = isClonePreset ? "/system/snapshot/clone-env" : "/system/snapshot/sync-data";
+  let res = await postSyncOrClone(ctx, endpoint, payload);
+
+  if (res.approvalRequired && res.approvalChallenge) {
+    const ch = res.approvalChallenge;
+    if (process.stdin.isTTY && process.stdout.isTTY && !options.json) {
+      console.log(`\n[Policy: Approval Required (${ch.riskLevel.toUpperCase()})]`);
+      console.log(`  Summary: ${ch.summary}`);
+      for (const r of ch.reasons || []) {
+        console.log(`  Reason : ${r}`);
+      }
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const answer = await rl.question("Proceed with this operation? [y/N]: ");
+        if (!["y", "yes"].includes(answer.trim().toLowerCase())) {
+          console.log("Aborted.");
+          process.exitCode = 1;
+          return;
+        }
+      } finally {
+        rl.close();
+      }
+      res = await postSyncOrClone(ctx, endpoint, {
+        ...payload,
+        approvalToken: ch.token,
+      });
+    } else {
+      if (options.json) {
+        console.log(
+          JSON.stringify(
+            {
+              success: false,
+              code: "APPROVAL_REQUIRED",
+              error: res.error,
+              approvalChallenge: ch,
+            },
+            null,
+            2
+          )
+        );
+      } else {
+        console.error(
+          `Approval required (${ch.riskLevel}): ${res.error}\nRe-run with --approval-token "${ch.token}" after confirming with the user.`
+        );
+      }
+      process.exitCode = 3;
+      return;
+    }
+  }
+
+  let data = res.data || {};
+  if (data.async && data.jobId) {
+    if (!options.json) {
+      console.log(`Started clone job ${data.jobId}...`);
+    }
+    data = await pollCloneJob(ctx, data.jobId, options.json);
+  }
 
   if (options.json) {
-    console.log(JSON.stringify(res.data, null, 2));
+    console.log(JSON.stringify(data, null, 2));
     return;
   }
 
-  const data = res.data || {};
-  const prefix = data.dryRun ? "[dry-run] " : "";
-  console.log(`${prefix}Synced ${data.fromEnv} -> ${data.toEnv} (mode: ${data.mode})`);
-  for (const m of data.models || []) {
-    console.log(
-      `  Model ${m.modelName}: source=${m.sourceCount} inserted=${m.inserted} updated=${m.updated} skipped=${m.skipped} deleted=${m.deleted}`
-    );
-  }
-  const a = data.assets || {};
-  console.log(
-    `  Assets: requested=${a.requested ?? 0} copied=${a.copied ?? 0} reused=${a.reused ?? 0} missing=${(a.missing || []).length}`
-  );
-  if (Array.isArray(a.missing) && a.missing.length > 0) {
-    console.log(`  Missing source assets: ${a.missing.join(", ")}`);
-  }
+  printTransferResult(data);
+}
+
+async function dataSync(options: DataTransferOptions) {
+  await runDataTransfer(options, false);
+}
+
+async function dataClone(options: DataTransferOptions) {
+  await runDataTransfer(options, true);
 }
 
 const syncCommand = addTargetOptions(
@@ -559,14 +775,46 @@ const syncCommand = addTargetOptions(
     .option("--from <env>", "Source environment: dev, staging, or prod", "dev")
     .option("--to <env>", "Target environment: dev, staging, or prod")
     .option("--models <names>", "Comma-separated model names to sync (e.g. TopicLesson,Course)")
+    .option("--exclude-models <names>", "Comma-separated model names to exclude")
+    .option("--where <json>", "JSON filter on model data fields (e.g. '{\"workspaceId\":\"ws_1\"}')")
+    .option("--include-related", "Traverse model ref relations to include related records", false)
     .option("--all-models", "Sync all models from the source environment", false)
     .option("--assets <ids>", "Comma-separated asset IDs to sync")
     .option("--all-assets", "Sync all active assets from the source environment", false)
     .option("--no-assets", "Do not automatically copy asset-* IDs referenced in synced records")
     .option("--mode <mode>", "Conflict mode: upsert, insert_missing, or replace", "upsert")
+    .option("--anonymize", "Deterministically anonymize PII fields (email, phone, fullName, ip, etc.)")
+    .option("--anonymize-fields <fields>", "Comma-separated custom PII field names to anonymize")
+    .option("--users <mode>", "applicationUsers handling: preserve, anonymize, or sync", "preserve")
     .option("--dry-run", "Preview counts without writing to the target environment", false)
+    .option("--async", "Run as a background job and poll progress", false)
+    .option("--approval-token <token>", "Signed backend approval challenge token")
 );
 syncCommand.action(dataSync);
+
+const cloneCommand = addTargetOptions(
+  dataCommand
+    .command("clone")
+    .description("Clone data & assets between environments with safe defaults (default: prod -> dev)")
+    .option("--server <id-or-name>", "Target server ID or accessible server name")
+    .option("--token <token>", "Access token override")
+    .option("--json", "Print structured JSON output")
+    .option("--from <env>", "Source environment: dev, staging, or prod", "prod")
+    .option("--to <env>", "Target environment: dev, staging, or prod", "dev")
+    .option("--models <names>", "Comma-separated model names to clone (default: all models)")
+    .option("--exclude-models <names>", "Comma-separated model names to exclude")
+    .option("--where <json>", "JSON filter on model data fields (e.g. '{\"workspaceId\":\"ws_1\"}')")
+    .option("--include-related", "Traverse model ref relations to include related records", false)
+    .option("--no-assets", "Do not copy assets during clone")
+    .option("--mode <mode>", "Conflict mode: replace, upsert, or insert_missing", "replace")
+    .option("--no-anonymize", "Disable PII anonymization (triggers backend approval policy)")
+    .option("--anonymize-fields <fields>", "Comma-separated custom PII field names to anonymize")
+    .option("--users <mode>", "applicationUsers handling: preserve, anonymize, or sync", "preserve")
+    .option("--dry-run", "Preview counts and policy checks without writing to target", false)
+    .option("--async", "Run as a background job and poll progress", false)
+    .option("--approval-token <token>", "Signed backend approval challenge token")
+);
+cloneCommand.action(dataClone);
 
 // Register as a sibling command: `backant data ...`.
 export const liveDataCommand = dataCommand;
