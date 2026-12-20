@@ -118,6 +118,117 @@ export class FencingMismatchError extends Error {
   }
 }
 
+export interface FlowRateLimitPolicy {
+  maxRequests: number;
+  perMs: number;
+}
+
+export async function runWithConcurrencyAndPacing<T, R>(
+  items: T[],
+  policy: { maxConcurrency?: number; rateLimit?: FlowRateLimitPolicy },
+  parentSignal: AbortSignal | undefined,
+  worker: (item: T, index: number, childSignal: AbortSignal) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  if (parentSignal?.aborted) {
+    throw parentSignal.reason instanceof Error
+      ? parentSignal.reason
+      : new Error("Flow execution aborted");
+  }
+  const limit =
+    typeof policy.maxConcurrency === "number" && policy.maxConcurrency >= 1
+      ? Math.min(policy.maxConcurrency, items.length)
+      : items.length;
+  const childController = new AbortController();
+  const dispatchStop = new AbortController();
+  let stopDispatching = false;
+  const onParentAbort = () => {
+    stopDispatching = true;
+    if (!dispatchStop.signal.aborted) dispatchStop.abort(parentSignal?.reason);
+    if (!childController.signal.aborted) childController.abort(parentSignal?.reason);
+  };
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+
+  const timestamps: number[] = [];
+  let pacerChain: Promise<void> = Promise.resolve();
+  const sleepOrStop = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (stopDispatching || dispatchStop.signal.aborted) return resolve();
+      const onStop = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      const t = setTimeout(() => {
+        dispatchStop.signal.removeEventListener("abort", onStop);
+        resolve();
+      }, ms);
+      dispatchStop.signal.addEventListener("abort", onStop, { once: true });
+    });
+
+  const acquireSlot = async (): Promise<boolean> => {
+    if (stopDispatching || dispatchStop.signal.aborted) return false;
+    if (!policy.rateLimit) return true;
+    const { maxRequests, perMs } = policy.rateLimit;
+    let granted = false;
+    const ticket = pacerChain.then(async () => {
+      while (!stopDispatching && !dispatchStop.signal.aborted) {
+        const now = Date.now();
+        while (timestamps.length > 0 && now - timestamps[0] >= perMs) timestamps.shift();
+        if (timestamps.length < maxRequests) {
+          timestamps.push(now);
+          granted = true;
+          return;
+        }
+        await sleepOrStop(Math.max(1, timestamps[0] + perMs - now));
+      }
+    });
+    pacerChain = ticket.catch(() => {});
+    await ticket;
+    return granted && !stopDispatching && !dispatchStop.signal.aborted;
+  };
+
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  let hardErr: any = null;
+  let humanPause: HumanPauseSignal | null = null;
+  let earliestWait: DurableWaitSignal | null = null;
+
+  const poolRunner = async () => {
+    while (!stopDispatching && !dispatchStop.signal.aborted) {
+      const idx = nextIdx++;
+      if (idx >= items.length) return;
+      if (!(await acquireSlot())) return;
+      try {
+        results[idx] = await worker(items[idx], idx, childController.signal);
+      } catch (err: any) {
+        stopDispatching = true;
+        if (!dispatchStop.signal.aborted) dispatchStop.abort();
+        if (err instanceof DurableWaitSignal) {
+          if (!earliestWait || err.resumeAt < earliestWait.resumeAt) earliestWait = err;
+        } else if (err instanceof HumanPauseSignal) {
+          if (!humanPause) humanPause = err;
+        } else {
+          if (!hardErr) hardErr = err;
+          if (!childController.signal.aborted) childController.abort(err);
+        }
+        return;
+      }
+    }
+  };
+
+  try {
+    const runners: Promise<void>[] = [];
+    for (let i = 0; i < limit; i++) runners.push(poolRunner());
+    await Promise.allSettled(runners);
+  } finally {
+    parentSignal?.removeEventListener("abort", onParentAbort);
+  }
+  if (hardErr) throw hardErr;
+  if (humanPause) throw humanPause;
+  if (earliestWait) throw earliestWait;
+  return results;
+}
+
 export function buildNodeIdempotencyKey(executionId: string, logicalNodePath: string): string {
   return \`\${executionId}_\${logicalNodePath}\`;
 }
@@ -175,6 +286,7 @@ export interface DurableFlowEngine {
   getRunDetails(executionId: string): Promise<{ run: any; nodeRuns: FlowNodeRunRecord[] } | null>;
   cancelRun(executionId: string): Promise<{ cancelled: boolean; status: string }>;
   resumeRun(executionId: string, decision: any, actor: string, expectedResumeGen?: number): Promise<{ ok: boolean; status?: string; code?: string; error?: string; resumeGeneration?: number }>;
+  replayRun(executionId: string, opts?: { fromNodeId?: string; fromLogicalPath?: string; expectedResumeGen?: number }): Promise<{ ok: boolean; status?: string; code?: string; error?: string; resumeGeneration?: number }>;
   reconcile(): Promise<{ dispatchedOutbox: number; recoveredLeases: number; resumedDueWaits: number }>;
   close(): Promise<void>;
 }
@@ -713,6 +825,93 @@ export async function createDurableFlowEngine(opts: {
       return { ok: true, status: "queued", resumeGeneration: (res as any).resumeGeneration };
     },
 
+    async replayRun(executionId, replayOpts) {
+      const now = Date.now();
+      const fromLogicalPath = replayOpts?.fromLogicalPath?.trim() || undefined;
+      const fromNodeId = replayOpts?.fromNodeId?.trim() || undefined;
+      const res = await withMongoTx(db, async (session) => {
+        const sOpts = session ? { session } : undefined;
+        const run: any = await db.collection(FLOW_RUNS_COLLECTION).findOne({ executionId }, sOpts);
+        if (!run) return { ok: false, code: "NOT_FOUND", error: "Flow run not found" };
+        if (run.status !== "failed") {
+          return { ok: false, code: "NOT_FAILED", error: \`Only failed flow runs can be replayed (current status: \${run.status})\` };
+        }
+        if (replayOpts?.expectedResumeGen !== undefined && (run.resumeGeneration ?? 0) !== replayOpts.expectedResumeGen) {
+          return { ok: false, code: "STALE_GENERATION", error: "Stale resumeGeneration" };
+        }
+        const nodeRuns: any[] = await db.collection(FLOW_NODE_RUNS_COLLECTION).find({ executionId }, sOpts).toArray();
+        const resetPaths = new Set<string>(nodeRuns.filter((n) => n.status !== "completed").map((n) => String(n.logicalNodePath)));
+        if (fromLogicalPath) {
+          const matched = nodeRuns.some((n) => n.logicalNodePath === fromLogicalPath);
+          if (!matched && !run.flowSnapshot?.nodes?.[fromLogicalPath]) {
+            return { ok: false, code: "INVALID_TARGET", error: \`Replay logical path "\${fromLogicalPath}" not found\` };
+          }
+          resetPaths.add(fromLogicalPath);
+          const bracketIdx = fromLogicalPath.lastIndexOf(".");
+          const containerPrefix = bracketIdx > 0 ? fromLogicalPath.slice(0, bracketIdx).replace(/\\[\\d+\\]$/, "").replace(/\\.branch\\([^)]+\\)$/, "") : "";
+          if (containerPrefix) resetPaths.add(containerPrefix);
+          for (const nr of nodeRuns) {
+            if (String(nr.logicalNodePath).startsWith(fromLogicalPath + ".") || String(nr.logicalNodePath).startsWith(fromLogicalPath + "[")) {
+              resetPaths.add(String(nr.logicalNodePath));
+            }
+          }
+        } else if (fromNodeId) {
+          for (const nr of nodeRuns) {
+            if (nr.nodeId === fromNodeId) resetPaths.add(String(nr.logicalNodePath));
+          }
+        }
+        const nextGen = (run.resumeGeneration ?? 0) + 1;
+        const upd = await db.collection(FLOW_RUNS_COLLECTION).updateOne(
+          { executionId, status: "failed", resumeGeneration: run.resumeGeneration ?? 0 },
+          {
+            $set: {
+              status: "queued",
+              resumeGeneration: nextGen,
+              resumeAt: null,
+              pausedGate: null,
+              leaseOwner: null,
+              leaseExpiresAt: null,
+              remainingExecutionMs: run.flowDeadlineMs ?? defaultDeadlineMs,
+              updatedAt: now,
+            },
+            $unset: { error: "", errorCode: "", finishedAt: "" },
+          },
+          sOpts
+        );
+        if (upd.matchedCount === 0) {
+          return { ok: false, code: "STALE_GENERATION", error: "Concurrent replay already processed" };
+        }
+        if (resetPaths.size > 0) {
+          await db.collection(FLOW_NODE_RUNS_COLLECTION).updateMany(
+            { executionId, logicalNodePath: { $in: Array.from(resetPaths) } },
+            {
+              $set: { status: "pending", updatedAt: now },
+              $unset: { error: "", output: "", branchDecision: "", startedAt: "", finishedAt: "", durationMs: "", resumeAt: "" },
+            },
+            sOpts
+          );
+        }
+        const jobId = buildFlowBullJobId(executionId, "resume", nextGen);
+        const outbox: FlowOutboxRecord = {
+          outboxId: jobId,
+          executionId,
+          jobId,
+          queueName: FLOW_EXECUTION_QUEUE,
+          payload: { executionId },
+          status: "pending",
+          attempts: 0,
+          createdAt: now,
+        };
+        await db.collection(FLOW_OUTBOX_COLLECTION).insertOne(outbox as any, sOpts);
+        return { ok: true, outbox, resumeGeneration: nextGen };
+      });
+      if (!res.ok) return res;
+      if ((res as any).outbox) {
+        await dispatchOutbox((res as any).outbox).catch(() => {});
+      }
+      return { ok: true, status: "queued", resumeGeneration: (res as any).resumeGeneration };
+    },
+
     async reconcile() {
       const now = Date.now();
       let dispatchedOutbox = 0;
@@ -825,6 +1024,38 @@ export function createFlowRunsRouter(engine: DurableFlowEngine): Router {
       return;
     }
     res.status(202).json({ ok: true, success: true, runId: req.params.runId, ...out });
+  });
+
+  router.post("/flows/runs/:runId/replay", async (req: Request, res: Response) => {
+    const runId = String(req.params.runId);
+    const out = await engine.replayRun(runId, {
+      fromNodeId: typeof req.body?.fromNodeId === "string" ? req.body.fromNodeId : undefined,
+      fromLogicalPath: typeof req.body?.fromLogicalPath === "string" ? req.body.fromLogicalPath : undefined,
+      expectedResumeGen: typeof req.body?.resumeGeneration === "number" ? req.body.resumeGeneration : undefined,
+    });
+    if (!out.ok) {
+      const code = out.code === "NOT_FOUND" ? 404 : out.code === "INVALID_TARGET" ? 400 : 409;
+      res.status(code).json({ ok: false, success: false, code: out.code, error: out.error });
+      return;
+    }
+    if (req.query.wait === "true" || req.body?.wait === true) {
+      const waited = await engine.waitForRun(runId, 15_000);
+      if (waited.settled && waited.run) {
+        const statusHttp = waited.run.status === "completed" ? 200 : waited.run.status === "waiting" ? 202 : 500;
+        res.status(statusHttp).json({
+          ok: waited.run.status !== "failed",
+          success: waited.run.status !== "failed",
+          runId,
+          executionId: runId,
+          status: waited.run.status,
+          output: waited.run.output ?? null,
+          error: waited.run.error ?? null,
+          resumeGeneration: out.resumeGeneration,
+        });
+        return;
+      }
+    }
+    res.status(202).json({ ok: true, success: true, runId, executionId: runId, ...out });
   });
 
   return router;
@@ -999,7 +1230,44 @@ ${pad}  switch (__val) {\n`;
           : node.branches && typeof node.branches === "object"
             ? Object.entries(node.branches)
             : [];
-        const branchSnippets = branchEntries.map(([bName, bSub]) => {
+        const hasParPolicy =
+          (typeof node.maxConcurrency === "number" && node.maxConcurrency >= 1) ||
+          (node.rateLimit && typeof node.rateLimit === "object");
+        const parPolicyObj: Record<string, any> = {};
+        if (typeof node.maxConcurrency === "number" && node.maxConcurrency >= 1) {
+          parPolicyObj.maxConcurrency = node.maxConcurrency;
+        }
+        if (node.rateLimit && typeof node.rateLimit === "object") {
+          parPolicyObj.rateLimit = {
+            maxRequests: Number(node.rateLimit.maxRequests),
+            perMs: Number(node.rateLimit.perMs),
+          };
+        }
+
+        if (!hasParPolicy) {
+          const branchSnippets = branchEntries.map(([bName, bSub]) => {
+            const bScope = `(${pExpr} + ".branch(${bName})")`;
+            const inner = bSub?.entry
+              ? emitSubgraphStatements(
+                  bSub.entry,
+                  bSub.nodes || {},
+                  actionFnMap,
+                  usesFlowExpressions,
+                  pad + "      ",
+                  bScope
+                )
+              : "";
+            return `${pad}    (async () => {\n${inner}${pad}      return [${JSON.stringify(bName)}, lastResult] as const;\n${pad}    })()`;
+          });
+          const step = `${pad}{
+${pad}  const __parOut = await Promise.all([\n${branchSnippets.join(",\n")}\n${pad}  ]);
+${pad}  lastResult = Object.fromEntries(__parOut);
+${pad}  results[${JSON.stringify(nodeName)}] = lastResult;
+${pad}}\n`;
+          return step + emitNextChain(node, pad);
+        }
+
+        const branchTaskDefs = branchEntries.map(([bName, bSub]) => {
           const bScope = `(${pExpr} + ".branch(${bName})")`;
           const inner = bSub?.entry
             ? emitSubgraphStatements(
@@ -1007,14 +1275,22 @@ ${pad}  switch (__val) {\n`;
                 bSub.nodes || {},
                 actionFnMap,
                 usesFlowExpressions,
-                pad + "      ",
+                pad + "        ",
                 bScope
               )
             : "";
-          return `${pad}    (async () => {\n${inner}${pad}      return [${JSON.stringify(bName)}, lastResult] as const;\n${pad}    })()`;
+          const scopedEval = usesFlowExpressions
+            ? `${pad}        const evalScope = () => ({ ctx: flowCtx, trigger, results, vars, scope, env: flowCtx.env, input: lastResult });\n`
+            : "";
+          return `${pad}    async (__childSignal: AbortSignal) => {\n${pad}      const vars = structuredClone(__parentVars);\n${pad}      const scope = structuredClone(__parentScope);\n${pad}      const results: Record<string, any> = {};\n${pad}      let lastResult: any = __parentInput;\n${pad}      const flowCtx: any = { ...__parentFlowCtx, signal: __childSignal, vars, scope, results };\n${scopedEval}${inner}${pad}      return [${JSON.stringify(bName)}, lastResult] as const;\n${pad}    }`;
         });
         const step = `${pad}{
-${pad}  const __parOut = await Promise.all([\n${branchSnippets.join(",\n")}\n${pad}  ]);
+${pad}  const __parentVars = vars;
+${pad}  const __parentScope = scope;
+${pad}  const __parentFlowCtx = flowCtx;
+${pad}  const __parentInput = lastResult;
+${pad}  const __parTasks = [\n${branchTaskDefs.join(",\n")}\n${pad}  ];
+${pad}  const __parOut = await runWithConcurrencyAndPacing(__parTasks, ${JSON.stringify(parPolicyObj)}, flowCtx.signal, (fn, _i, sig) => fn(sig));
 ${pad}  lastResult = Object.fromEntries(__parOut);
 ${pad}  results[${JSON.stringify(nodeName)}] = lastResult;
 ${pad}}\n`;
@@ -1041,18 +1317,23 @@ ${pad}}\n`;
         const overExpr = JSON.stringify(String(node.over || "[]"));
         const bodyGraph = node.body || node.subgraph;
         const iterScope = `(${pExpr} + "[" + __idx + "]")`;
-        const inner = bodyGraph?.entry
-          ? emitSubgraphStatements(
-              bodyGraph.entry,
-              bodyGraph.nodes || {},
-              actionFnMap,
-              usesFlowExpressions,
-              pad + "    ",
-              iterScope
-            )
-          : "";
+        const hasLoopPolicy =
+          (typeof node.maxConcurrency === "number" && node.maxConcurrency > 1) ||
+          (node.rateLimit && typeof node.rateLimit === "object");
         const evalItems = usesFlowExpressions ? `(await jexl.eval(${overExpr}, evalScope())) || []` : "[]";
-        const step = `${pad}{
+
+        if (!hasLoopPolicy) {
+          const inner = bodyGraph?.entry
+            ? emitSubgraphStatements(
+                bodyGraph.entry,
+                bodyGraph.nodes || {},
+                actionFnMap,
+                usesFlowExpressions,
+                pad + "    ",
+                iterScope
+              )
+            : "";
+          const step = `${pad}{
 ${pad}  const __items = ${evalItems};
 ${pad}  const __arr = Array.isArray(__items) ? __items : [];
 ${pad}  const __loopOut: any[] = [];
@@ -1063,6 +1344,51 @@ ${pad}    scope.item = __item;
 ${pad}    scope.index = __idx;
 ${inner}${pad}    __loopOut.push(lastResult);
 ${pad}  }
+${pad}  lastResult = __loopOut;
+${pad}  results[${JSON.stringify(nodeName)}] = __loopOut;
+${pad}}\n`;
+          return step + emitNextChain(node, pad);
+        }
+
+        const loopPolicyObj: Record<string, any> = {
+          maxConcurrency:
+            typeof node.maxConcurrency === "number" && node.maxConcurrency >= 1
+              ? node.maxConcurrency
+              : 1,
+        };
+        if (node.rateLimit && typeof node.rateLimit === "object") {
+          loopPolicyObj.rateLimit = {
+            maxRequests: Number(node.rateLimit.maxRequests),
+            perMs: Number(node.rateLimit.perMs),
+          };
+        }
+        const inner = bodyGraph?.entry
+          ? emitSubgraphStatements(
+              bodyGraph.entry,
+              bodyGraph.nodes || {},
+              actionFnMap,
+              usesFlowExpressions,
+              pad + "    ",
+              iterScope
+            )
+          : "";
+        const scopedEval = usesFlowExpressions
+          ? `${pad}    const evalScope = () => ({ ctx: flowCtx, trigger, results, vars, scope, env: flowCtx.env, input: lastResult });\n`
+          : "";
+        const step = `${pad}{
+${pad}  const __items = ${evalItems};
+${pad}  const __arr = Array.isArray(__items) ? __items : [];
+${pad}  const __parentVars = vars;
+${pad}  const __parentFlowCtx = flowCtx;
+${pad}  const __parentInput = lastResult;
+${pad}  const __loopOut = await runWithConcurrencyAndPacing(__arr, ${JSON.stringify(loopPolicyObj)}, flowCtx.signal, async (__item: any, __idx: number, __childSignal: AbortSignal) => {
+${pad}    const vars = structuredClone(__parentVars);
+${pad}    const scope: Record<string, any> = { item: __item, index: __idx };
+${pad}    const results: Record<string, any> = {};
+${pad}    let lastResult: any = __parentInput;
+${pad}    const flowCtx: any = { ...__parentFlowCtx, signal: __childSignal, vars, scope, results };
+${scopedEval}${inner}${pad}    return lastResult;
+${pad}  });
 ${pad}  lastResult = __loopOut;
 ${pad}  results[${JSON.stringify(nodeName)}] = __loopOut;
 ${pad}}\n`;
@@ -1207,6 +1533,7 @@ import {
   DurableWaitSignal,
   FencingMismatchError,
   HumanPauseSignal,
+  runWithConcurrencyAndPacing,
   type DurableExecutionHooks,
 } from "../lib/flow-engine.js";
 

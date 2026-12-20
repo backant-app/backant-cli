@@ -261,8 +261,31 @@ describe("backant export — deterministic, self-verifying standalone compiler",
                 nodeName: "notifyUser",
                 inputMapping: { charged: "results.chargeCard.charged" },
                 code: `export default async function (ctx, input) {
-                  return { notified: true, charged: input.charged };
+                  return { notified: true, charged: input.charged, tags: ["x", "y"] };
                 }`,
+                next: { nodeId: "tagLoop" },
+              },
+              tagLoop: {
+                id: "tagLoop",
+                type: "loop",
+                nodeName: "tagLoop",
+                over: "results.notifyUser.tags",
+                maxConcurrency: 2,
+                rateLimit: { maxRequests: 5, perMs: 1000 },
+                body: {
+                  entry: "syncTag",
+                  nodes: {
+                    syncTag: {
+                      id: "syncTag",
+                      type: "action",
+                      nodeName: "syncTag",
+                      inputMapping: { tag: "scope.item", idx: "scope.index" },
+                      code: `export default async function (ctx, input) {
+                        return { synced: input.tag, idx: input.idx };
+                      }`,
+                    },
+                  },
+                },
               },
             },
           },
@@ -304,6 +327,12 @@ describe("backant export — deterministic, self-verifying standalone compiler",
       assert.match(engineSrc, /FLOW_EXECUTION_QUEUE = "flow-execution-queue"/);
       assert.match(engineSrc, /\/flows\/runs\/:runId\/cancel/);
       assert.match(engineSrc, /\/flows\/runs\/:runId\/resume/);
+      assert.match(engineSrc, /\/flows\/runs\/:runId\/replay/);
+      assert.match(engineSrc, /export async function runWithConcurrencyAndPacing/);
+
+      const flowFileSrc = fs.readFileSync(path.join(outDir, "src/flows/order-pipeline.ts"), "utf8");
+      assert.match(flowFileSrc, /runWithConcurrencyAndPacing\(__arr/);
+      assert.match(flowFileSrc, /const scope: Record<string, any> = \{ item: __item, index: __idx \}/);
 
       const routesSrc = fs.readFileSync(path.join(outDir, "src/routes/index.ts"), "utf8");
       assert.match(routesSrc, /res\.status\(202\)\.json/);

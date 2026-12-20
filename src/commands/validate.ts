@@ -2236,6 +2236,58 @@ function validateFlowGraph(
     validateAcyclicFlowNodes(subgraph.nodes, subgraph.entry, subgraphLabel, ctx);
   };
 
+  const validateConcurrencyAndRateLimitProps = (
+    vCtx: ValidationContext,
+    nodeObj: Record<string, any>,
+    label: string
+  ) => {
+    if (nodeObj.maxConcurrency !== undefined) {
+      if (
+        typeof nodeObj.maxConcurrency !== "number" ||
+        !Number.isInteger(nodeObj.maxConcurrency) ||
+        nodeObj.maxConcurrency < 1
+      ) {
+        addError(
+          vCtx,
+          label,
+          "maxConcurrency must be a positive integer (>= 1)"
+        );
+      }
+    }
+    if (nodeObj.rateLimit !== undefined) {
+      if (!isPlainObject(nodeObj.rateLimit)) {
+        addError(
+          vCtx,
+          label,
+          "rateLimit must be an object with maxRequests and perMs"
+        );
+      } else {
+        if (
+          typeof nodeObj.rateLimit.maxRequests !== "number" ||
+          !Number.isInteger(nodeObj.rateLimit.maxRequests) ||
+          nodeObj.rateLimit.maxRequests < 1
+        ) {
+          addError(
+            vCtx,
+            label,
+            "rateLimit.maxRequests must be a positive integer (>= 1)"
+          );
+        }
+        if (
+          typeof nodeObj.rateLimit.perMs !== "number" ||
+          !Number.isFinite(nodeObj.rateLimit.perMs) ||
+          nodeObj.rateLimit.perMs < 1
+        ) {
+          addError(
+            vCtx,
+            label,
+            "rateLimit.perMs must be a positive finite number (>= 1)"
+          );
+        }
+      }
+    }
+  };
+
   for (const [nodeId, node] of Object.entries(nodes)) {
     const nodeLabel = `${contextLabel} (node "${nodeId}")`;
 
@@ -2352,6 +2404,7 @@ function validateFlowGraph(
         if (typeof node.over !== "string" || node.over.trim() === "") {
           addError(ctx, nodeLabel, "loop node missing non-empty over");
         }
+        validateConcurrencyAndRateLimitProps(ctx, node, nodeLabel);
         validateSubgraph(node.body, `${nodeLabel}.body`);
         break;
       }
@@ -2392,6 +2445,7 @@ function validateFlowGraph(
             "parallel node must have non-empty branches object"
           );
         } else {
+          validateConcurrencyAndRateLimitProps(ctx, node, nodeLabel);
           for (const [branchName, branchGraph] of Object.entries(
             node.branches
           )) {
