@@ -50,6 +50,7 @@ backant auth org invite <orgId> --email user@example.com --roles Member
 ## User Management & Self-Service Deletion
 
 - **Admin (platform login):** `backant auth users`, `backant auth user-access <userId> --roles ... --status active|disabled`, `backant auth user-delete <userId>` (`DELETE /system/servers/:id/application-auth/:env/users/:userId`)
+- **Non-Prod Test Session (dev/staging only):** `backant auth token [--user <email-or-id>] --env dev` (or pass `asUser: "auto"` / email / userId to `backant_call_endpoint` in `backant mcp`) mints a short-lived 15-minute test session token using your platform developer credentials so AI agents can test auth-protected `dev` routes/flows end-to-end without manual browser clicks (strictly blocked in `prod`).
 - **End-user (app session):** `GET / PATCH / DELETE .../auth/me` (or `auth.deleteAccount()` in `@backant-app/auth-sdk`). Deletion removes sessions, challenges, and memberships, and is blocked with `409` if the user owns an active organization.
 
 ## Policies

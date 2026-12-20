@@ -6,7 +6,7 @@ import { validateProject } from "./validate.js";
 import { generateSnapshot } from "./snapshot.js";
 import { readSkillDocument } from "./skill.js";
 import { buildUnifiedOverview } from "./overview.js";
-import { exportModelDataForMcp, withServer } from "./data-exploration.js";
+import { exportModelDataForMcp, request, withServer } from "./data-exploration.js";
 import { fetchAiLogs, fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
 import { runAiCompare } from "./ai.js";
 
@@ -295,6 +295,11 @@ export const MCP_TOOLS = [
           type: "string",
           description: "Optional application user Bearer token for authenticated routes.",
         },
+        asUser: {
+          type: "string",
+          description:
+            "Non-prod only (dev/staging): automatically mint a short-lived test session token for an application user ('auto' for first active user, or an email/userId) using your platform developer credentials.",
+        },
         staging: {
           type: "boolean",
           description: "Target the staging Backant stack instead of Cloud production.",
@@ -407,6 +412,34 @@ async function callEndpointForMcp(args: Record<string, any>) {
     !Object.keys(headers).some((k) => k.toLowerCase() === "authorization")
   ) {
     headers["Authorization"] = `Bearer ${args.authToken.trim()}`;
+  } else if (
+    typeof args.asUser === "string" &&
+    args.asUser.trim() &&
+    !Object.keys(headers).some((k) => k.toLowerCase() === "authorization")
+  ) {
+    if (ctx.env === "prod") {
+      throw new Error("asUser impersonation is only allowed in dev or staging environments.");
+    }
+    const targetUser = args.asUser.trim();
+    const impersonateBody =
+      targetUser.toLowerCase() === "auto"
+        ? {}
+        : targetUser.includes("@")
+          ? { email: targetUser }
+          : { userId: targetUser };
+    const mintRes = await request<any>(
+      ctx,
+      `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${encodeURIComponent(ctx.env)}/impersonate`,
+      {
+        method: "POST",
+        body: JSON.stringify(impersonateBody),
+      }
+    );
+    const mintedToken = mintRes?.data?.token;
+    if (!mintedToken) {
+      throw new Error("Failed to mint dev application user token.");
+    }
+    headers["Authorization"] = `Bearer ${mintedToken}`;
   }
 
   let bodyPayload: string | undefined;

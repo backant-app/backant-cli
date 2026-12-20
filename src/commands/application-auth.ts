@@ -34,6 +34,45 @@ function writeConfig(config: ProjectConfig) { fs.writeFileSync(configPath(), `${
 function csv(value?: string): string[] { return value ? value.split(",").map((item) => item.trim()).filter(Boolean) : []; }
 
 const auth = new Command("auth").description("Configure application authentication and access");
+
+withServerTargetOptions(
+  auth
+    .command("token")
+    .description("Mint a short-lived test session token for an application user in dev/staging")
+)
+  .option("--user <email-or-id>", "Target user email or ID (defaults to first active user)")
+  .option("--json", "Print structured JSON")
+  .action(async (options: { user?: string; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {
+    try {
+      const ctx = await withServer(options);
+      if (ctx.env === "prod") {
+        throw new Error("backant auth token is disabled in prod. Use --env dev or --env staging.");
+      }
+      const targetUser = options.user?.trim() || "";
+      const body = !targetUser
+        ? {}
+        : targetUser.includes("@")
+          ? { email: targetUser }
+          : { userId: targetUser };
+      const result = await request<any>(
+        ctx,
+        `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${encodeURIComponent(ctx.env)}/impersonate`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        }
+      );
+      if (options.json) {
+        console.log(JSON.stringify({ serverId: ctx.serverId, env: ctx.env, ...result.data }, null, 2));
+      } else {
+        console.log(`✔ Minted ${ctx.env} session token for ${result.data?.user?.email || result.data?.user?.id} (expires ${result.data?.expiresAt})`);
+        console.log(result.data?.token);
+      }
+    } catch (error: any) {
+      console.error(`✖ ${error.message}`);
+      process.exitCode = 1;
+    }
+  });
 withServerTargetOptions(auth.command("inspect").description("Read application auth configuration from a live server"))
   .option("--json", "Print structured JSON")
   .action(async (options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string; json?: boolean }) => {

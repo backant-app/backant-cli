@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.26] - 2026-12-21
+
+### Added
+- **Non-Prod Agent Test Sessions (`backant auth token` & `backant_call_endpoint` `asUser`)**:
+  - Added `backant auth token [--user <email-or-id>] --env dev|staging` to mint a short-lived (15m) application session token using platform developer credentials (strictly blocked in `prod`).
+  - Added `asUser` (`"auto"` or email/userId) to `backant_call_endpoint` in `backant mcp` so AI coding agents can test auth-protected `dev` routes and flows end-to-end without manual browser clicks.
+
 ## [0.7.25] - 2026-12-21
 
 ### Added
