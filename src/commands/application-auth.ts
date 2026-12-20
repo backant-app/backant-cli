@@ -490,6 +490,20 @@ withServerTargetOptions(
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
+withServerTargetOptions(
+  auth
+    .command("user-delete <userId>")
+    .description("Permanently delete an application user, their sessions, and memberships")
+).action(async (userId: string, options: { server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+    try {
+      const ctx = await withServer(options);
+      await request<any>(ctx, `/system/servers/${encodeURIComponent(ctx.serverId)}/application-auth/${ctx.env}/users/${encodeURIComponent(userId)}`, {
+        method: "DELETE",
+      });
+      console.log(`✔ Application user ${userId} deleted.`);
+    } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
+  });
+
 const authOAuth = auth.command("oauth").description("Configure OAuth social login (Google out-of-the-box or custom, GitHub)");
 
 withServerTargetOptions(

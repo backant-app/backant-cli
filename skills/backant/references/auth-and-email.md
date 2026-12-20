@@ -47,6 +47,11 @@ backant auth org invite <orgId> --email user@example.com --roles Member
 
 **Runtime only** — end users accept or reject invites while logged in as application users (`POST .../auth/invitations/:id/accept` with token). Do not implement accept on the admin API.
 
+## User Management & Self-Service Deletion
+
+- **Admin (platform login):** `backant auth users`, `backant auth user-access <userId> --roles ... --status active|disabled`, `backant auth user-delete <userId>` (`DELETE /system/servers/:id/application-auth/:env/users/:userId`)
+- **End-user (app session):** `GET / PATCH / DELETE .../auth/me` (or `auth.deleteAccount()` in `@backant-app/auth-sdk`). Deletion removes sessions, challenges, and memberships, and is blocked with `409` if the user owns an active organization.
+
 ## Policies
 
 - `backant auth data-policy <model>` — model CRUD scopes in `applicationAuth.dataPolicies`

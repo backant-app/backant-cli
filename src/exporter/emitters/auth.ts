@@ -535,6 +535,26 @@ export function createStandaloneAuthRouter(
     res.json({ success: true, data: { user, organization: (req as any).organization ?? null } });
   });
 
+  router.delete("/auth/me", async (req, res) => {
+    const user = (req as any).user;
+    if (!user?.id) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const ownedOrg = await orgsCol.findOne({ ownerUserId: user.id, status: { $ne: "deleted" } });
+    if (ownedOrg) {
+      res.status(409).json({ success: false, error: "Transfer organization ownership before deleting your account" });
+      return;
+    }
+    await Promise.all([
+      usersCol.deleteOne({ id: user.id }),
+      sessionsCol.deleteMany({ userId: user.id }),
+      membershipsCol.deleteMany({ userId: user.id }),
+      tokensCol.deleteMany({ userId: user.id }),
+    ]);
+    res.status(204).end();
+  });
+
   router.post("/auth/logout", async (req, res) => {
     const sid = (req as any).sessionId;
     if (sid) await sessionsCol.updateOne({ id: sid }, { $set: { revoked: true } });

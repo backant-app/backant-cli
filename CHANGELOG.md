@@ -4,9 +4,12 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.18] - 2026-12-18
+## [0.7.18] - 2026-12-20
 
 ### Added
+- **`backant auth user-delete <userId>` & Standalone `DELETE /auth/me`**:
+  - Added `backant auth user-delete <userId>` to permanently delete an application user, their sessions, auth challenges, and organization memberships.
+  - Added `DELETE /auth/me` to the exported standalone Express auth router for 1-to-1 parity with the Backant runtime.
 - **`backant push --skip-validate`**:
   - Added `--skip-validate` flag to `backant push` to skip the redundant second local `validateProject()` pass when `backant validate` was already run.
 
