@@ -10,6 +10,7 @@ import { emitInfraAndTests } from "./emitters/infra-and-tests.js";
 import { emitAuth } from "./emitters/auth.js";
 import { emitLiveQuery } from "./emitters/live-query.js";
 import { emitVideoWorker } from "./emitters/video-worker.js";
+import { emitAiService } from "./emitters/ai.js";
 
 export function compileStandaloneFiles(
   snapshot: StudioSnapshot,
@@ -20,6 +21,7 @@ export function compileStandaloneFiles(
     ...emitModels(snapshot.models || []),
     ...emitFlows(snapshot.flows || [], analysis.capabilities.usesFlowExpressions),
     ...emitJobsAndServices(snapshot, arch),
+    ...emitAiService(arch),
     ...emitAuth(snapshot, arch),
     ...emitLiveQuery(arch),
     ...emitVideoWorker(arch),

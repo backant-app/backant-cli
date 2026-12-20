@@ -144,6 +144,9 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       allCodeEntries.push({ path: flowDef.file.entry, code: c });
     }
   }
+  for (const libFile of snapshot.lib || []) {
+    allCodeEntries.push({ path: libFile.path, code: libFile.content });
+  }
 
   const svcCfg = (snapshot.services || {}) as Record<string, any>;
   let usesJobs = (snapshot.jobs?.length ?? 0) > 0;
@@ -156,6 +159,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesMedia = Boolean(svcCfg.media?.enabled);
   let usesStt = Boolean(svcCfg.stt?.enabled);
   let usesLlm = Boolean(svcCfg.llm?.enabled);
+  let usesAi = Boolean(svcCfg.ai?.enabled);
   let usesEmail = Boolean(svcCfg.email?.enabled);
   let usesTts = Boolean(svcCfg.tts?.enabled);
   let usesImage = Boolean(svcCfg.image?.enabled);
@@ -192,6 +196,12 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     }
     if (/\bctx\.services\.stt\b/.test(entry.code)) usesStt = true;
     if (/\bctx\.services\.llm\b/.test(entry.code)) usesLlm = true;
+    if (/\bctx\.services\.ai\b/.test(entry.code)) {
+      usesAi = true;
+      if (/\bctx\.services\.ai\.speech\b/.test(entry.code) || /\bassetId\b/.test(entry.code)) {
+        usesAssets = true;
+      }
+    }
     if (/\bctx\.services\.email\b/.test(entry.code)) usesEmail = true;
     if (/\bctx\.services\.tts\b/.test(entry.code)) usesTts = true;
     if (/\bctx\.services\.image\.generate\b/.test(entry.code)) usesImage = true;
@@ -284,6 +294,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesMedia,
       usesStt,
       usesLlm,
+      usesAi,
       usesEmail,
       usesTts,
       usesImage,
@@ -309,6 +320,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   const c = analysis.capabilities;
   const services: string[] = [];
   if (c.usesLlm) services.push("llm");
+  if (c.usesAi) services.push("ai");
   if (c.usesEmail) services.push("email");
   if (c.usesTts) services.push("tts");
   if (c.usesImage) services.push("image");

@@ -205,6 +205,17 @@ CMD ["node", "dist/index.js"]
     if (!envLines.some((l) => l.startsWith("OPENAI_API_KEY="))) envLines.push("OPENAI_API_KEY=");
     envLines.push("LLM_BASE_URL=https://api.openai.com/v1", "LLM_MODEL=gpt-4o-mini");
   }
+  if (arch.services.includes("ai")) {
+    for (const aiKey of [
+      "GEMINI_API_KEY=",
+      "OPENAI_API_KEY=",
+      "ANTHROPIC_API_KEY=",
+      "DASHSCOPE_API_KEY=",
+      "OPENROUTER_API_KEY=",
+    ]) {
+      if (!envLines.some((l) => l.startsWith(aiKey))) envLines.push(aiKey);
+    }
+  }
   if (arch.services.includes("email")) {
     envLines.push("RESEND_API_KEY=", "EMAIL_FROM=noreply@example.com");
   }

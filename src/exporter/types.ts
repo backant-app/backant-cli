@@ -15,6 +15,7 @@ export interface ProjectCapabilities {
   usesMedia: boolean;
   usesStt: boolean;
   usesLlm: boolean;
+  usesAi: boolean;
   usesEmail: boolean;
   usesTts: boolean;
   usesImage: boolean;

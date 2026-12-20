@@ -61,6 +61,7 @@ export interface BackantContext {
   services: Record<string, any>;
   secrets: Record<string, string | undefined>;
   signal: AbortSignal;
+  step<T = any>(name: string, fn: () => Promise<T> | T): Promise<T>;
   json(data: unknown, status?: number, headers?: Record<string, string>): JsonActionResponse;
   error(status: number, code: string, message: string): never;
 }
@@ -109,6 +110,9 @@ export function createRequestContext(
     services: deps.services || {},
     secrets: secretsProxy,
     signal: controller.signal,
+    async step<T = any>(_name: string, fn: () => Promise<T> | T): Promise<T> {
+      return await fn();
+    },
     json(data: unknown, status = 200, headers?: Record<string, string>): JsonActionResponse {
       return { __backantJson: true, status, data, headers };
     },
@@ -418,6 +422,10 @@ ${
     optionalImports.push(`import { createLlmService } from "./lib/llm.js";`);
     serviceInits.push(`llm: createLlmService()`);
   }
+  if (arch.services.includes("ai")) {
+    optionalImports.push(`import { createAiService } from "./lib/ai.js";`);
+    serviceInits.push(`ai: createAiService(assets)`);
+  }
   if (arch.services.includes("email")) {
     optionalImports.push(`import { createEmailService } from "./lib/email.js";`);
     serviceInits.push(`email: createEmailService()`);
@@ -555,6 +563,7 @@ async function main() {
     assets,
     services,
     secrets: process.env,
+    step: async <T = any>(_name: string, fn: () => Promise<T> | T) => await fn(),
   }))`
       : "undefined"
   };
@@ -575,6 +584,7 @@ async function main() {
       services,
       secrets: process.env as Record<string, string | undefined>,
       signal,
+      step: async <T = any>(_name: string, fn: () => Promise<T> | T) => await fn(),
       json: (data, status = 200, headers) => ({ __backantJson: true as const, status, data, headers }),
       error: (status, code, message) => { throw new Error(\`\${status}:\${code}:\${message}\`); },
     }),

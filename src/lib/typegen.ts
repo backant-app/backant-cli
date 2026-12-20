@@ -333,6 +333,7 @@ interface BackantServices {
   llm: {
     complete(input: Record<string, any>): Promise<{ text: string; content?: string; usage?: Record<string, any>; [key: string]: any }>;
   };
+  ai: BackantAIService;
   tts: { generate(input: Record<string, any>): Promise<any> };
   stt: { transcribe(input: Record<string, any>): Promise<any> };
   alignment: { align(input: Record<string, any>): Promise<any> };
@@ -378,6 +379,147 @@ interface BackantRequest {
   ip?: string;
 }
 
+type BackantThinkingLevel = "none" | "minimal" | "low" | "medium" | "high";
+
+interface BackantAICachePolicy {
+  key: string;
+  ttlSeconds?: number;
+}
+
+type BackantAIContentPart =
+  | { type: "text"; text: string }
+  | { type: "image"; assetId?: string; url?: string; base64?: string; mimeType?: string; detail?: "auto" | "low" | "high" }
+  | { type: "file"; assetId?: string; base64?: string; mimeType?: string; filename?: string }
+  | { type: "audio"; assetId?: string; base64?: string; mimeType?: string }
+  | { type: "tool-call"; toolCallId: string; toolName: string; args: Record<string, any> }
+  | { type: "tool-result"; toolCallId: string; toolName: string; result: unknown; isError?: boolean };
+
+interface BackantAIMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | BackantAIContentPart[];
+  name?: string;
+  toolCallId?: string;
+}
+
+interface BackantAIUsage {
+  provider: string;
+  modelUsed: string;
+  fallbackFrom?: string;
+  promptTokens: number;
+  cachedTokens: number;
+  thinkingTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  characters?: number;
+  audioSeconds?: number;
+  cacheHit: boolean;
+  costUsd: number;
+  latencyMs: number;
+}
+
+type InferJsonSchema<TSchema> = TSchema extends { readonly enum: readonly (infer E)[] }
+  ? E
+  : TSchema extends { readonly const: infer C }
+  ? C
+  : TSchema extends { readonly type: "string" }
+  ? string
+  : TSchema extends { readonly type: "number" | "integer" }
+  ? number
+  : TSchema extends { readonly type: "boolean" }
+  ? boolean
+  : TSchema extends { readonly type: "null" }
+  ? null
+  : TSchema extends { readonly type: "array"; readonly items: infer TItem }
+  ? Array<InferJsonSchema<TItem>>
+  : TSchema extends { readonly type: "object"; readonly properties: infer TProps }
+  ? {
+      [K in keyof TProps]: InferJsonSchema<TProps[K]>;
+    }
+  : Record<string, any>;
+
+interface BackantAIBaseInput {
+  model: string | readonly string[];
+  system?: string;
+  prompt?: string;
+  messages?: BackantAIMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  topP?: number;
+  stopSequences?: string[];
+  thinking?: BackantThinkingLevel;
+  cache?: BackantAICachePolicy;
+  stepName?: string;
+  metadata?: Record<string, any>;
+  signal?: AbortSignal;
+}
+
+interface BackantAIService {
+  generateText(input: BackantAIBaseInput & {
+    tools?: Array<{ name: string; description?: string; parameters: Record<string, any> }>;
+    toolChoice?: "auto" | "none" | "required" | { type: "tool"; toolName: string };
+  }): Promise<{
+    text: string;
+    thinkingText?: string;
+    toolCalls: Array<{ toolCallId: string; toolName: string; args: Record<string, any> }>;
+    finishReason: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown";
+    usage: BackantAIUsage;
+  }>;
+  generateObject<TSchema extends Record<string, any> = Record<string, any>, TObject = InferJsonSchema<TSchema>>(
+    input: BackantAIBaseInput & {
+      schema: TSchema;
+      schemaName?: string;
+      schemaDescription?: string;
+      autoRepair?: boolean;
+    }
+  ): Promise<{
+    object: TObject;
+    text: string;
+    thinkingText?: string;
+    finishReason: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown";
+    repairAttempted: boolean;
+    usage: BackantAIUsage;
+  }>;
+  streamText(input: BackantAIBaseInput & {
+    tools?: Array<{ name: string; description?: string; parameters: Record<string, any> }>;
+    toolChoice?: "auto" | "none" | "required" | { type: "tool"; toolName: string };
+  }): Promise<{
+    readonly stream: ReadableStream<Uint8Array>;
+    toSSEResponse(init?: { status?: number; headers?: Record<string, string> }): Response;
+  }>;
+  speech(input: {
+    model?: string | readonly string[];
+    voice?: string;
+    instructions?: string;
+    language?: string;
+    speed?: number;
+    text?: string;
+    sections?: Array<{ id: string; text: string }>;
+    format?: "opus" | "mp3" | "wav";
+    stitching?: { crossfadeMs?: number; pauseMs?: number; maxChunkChars?: number };
+    stepName?: string;
+    metadata?: Record<string, any>;
+    signal?: AbortSignal;
+  }): Promise<{
+    assetId: string;
+    mimeType: string;
+    size: number;
+    durationSec: number;
+    sectionTimings: Array<{ id: string; startSec: number; endSec: number; durationSec: number; characters: number }>;
+    usage: BackantAIUsage;
+  }>;
+  embed(input: {
+    model?: string | readonly string[];
+    input: string | string[];
+    dimensions?: number;
+    stepName?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    embeddings: number[][];
+    dimensions: number;
+    usage: BackantAIUsage;
+  }>;
+}
+
 interface BackantBaseContext {
   models: BackantModelsMap;
   services: BackantServices;
@@ -386,6 +528,7 @@ interface BackantBaseContext {
   secrets: Record<string, string | undefined>;
   signal: AbortSignal;
   config: Record<string, any>;
+  step<T = any>(name: string, fn: () => Promise<T> | T): Promise<T>;
   error(status: number, code: string, message: string, details?: Record<string, any>): never;
 }
 
