@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.29] - 2026-12-21
+
+### Added
+- **Interactive Flow Studio Workbench, `generateImage`, Sandboxed `views/` & `backant flows` CLI/MCP**:
+  - Added `backant flows` command group (`list`, `run`, `--fork-run`, `eval-export`, `runs list/get/replay/select-attempt/resume/cancel`) and matching `backant_flow_*` MCP tools.
+  - Added `views/*.html` and `views/*.tsx` scanner/compiler (`importmap` + strict CSP) with `backant push` / `backant pull` / `backant validate` support.
+  - Added `ctx.services.ai.generateImage` and upgraded `HumanNode` (`inputMapping`, `decisionSchema`, wildcard `"studio"` assignee) in `backant export` and `backant` agent skill docs.
+
 ## [0.7.28] - 2026-12-21
 
 ### Added

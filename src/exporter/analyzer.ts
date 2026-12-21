@@ -160,6 +160,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
   let usesStt = Boolean(svcCfg.stt?.enabled);
   let usesLlm = Boolean(svcCfg.llm?.enabled);
   let usesAi = Boolean(svcCfg.ai?.enabled);
+  let usesStreams = Boolean(svcCfg.streams?.enabled);
   let usesEmail = Boolean(svcCfg.email?.enabled);
   let usesTts = Boolean(svcCfg.tts?.enabled);
   let usesImage = Boolean(svcCfg.image?.enabled);
@@ -201,6 +202,9 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       if (/\bctx\.services\.ai\.speech\b/.test(entry.code) || /\bassetId\b/.test(entry.code)) {
         usesAssets = true;
       }
+    }
+    if (/\bctx\.services\.streams\b/.test(entry.code) || /\bstreamChannel\s*:/.test(entry.code)) {
+      usesStreams = true;
     }
     if (/\bctx\.services\.email\b/.test(entry.code)) usesEmail = true;
     if (/\bctx\.services\.tts\b/.test(entry.code)) usesTts = true;
@@ -295,6 +299,7 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
       usesStt,
       usesLlm,
       usesAi,
+      usesStreams,
       usesEmail,
       usesTts,
       usesImage,
@@ -321,6 +326,7 @@ export function selectArchitecture(analysis: ProjectAnalysis): ExportArchitectur
   const services: string[] = [];
   if (c.usesLlm) services.push("llm");
   if (c.usesAi) services.push("ai");
+  if (c.usesStreams) services.push("streams");
   if (c.usesEmail) services.push("email");
   if (c.usesTts) services.push("tts");
   if (c.usesImage) services.push("image");

@@ -313,6 +313,40 @@ export function writeLibFromSnapshot(
   }
 }
 
+export function writeViewsFromSnapshot(
+  snapshot: any,
+  projectRoot: string
+): void {
+  if (!Array.isArray(snapshot.views)) {
+    return;
+  }
+  for (const viewItem of snapshot.views) {
+    if (!viewItem || typeof viewItem.path !== "string") {
+      continue;
+    }
+    const rawSource =
+      typeof viewItem.sourceCode === "string"
+        ? viewItem.sourceCode
+        : typeof viewItem.content === "string"
+          ? viewItem.content
+          : typeof viewItem.compiledHtml === "string"
+            ? viewItem.compiledHtml
+            : null;
+    if (rawSource === null) continue;
+
+    const targetPath = resolveSafeWorkspacePath(projectRoot, viewItem.path);
+    if (!targetPath) {
+      console.warn(`⚠ Studio view ${viewItem.path} has unsafe path, skipping.`);
+      continue;
+    }
+    const dir = path.dirname(targetPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(targetPath, rawSource, "utf-8");
+  }
+}
+
 export function writeSnapshotToWorkspace(
   snapshot: any,
   projectRoot: string,
@@ -339,6 +373,9 @@ export function writeSnapshotToWorkspace(
       break;
     case "lib":
       writeLibFromSnapshot(snapshot, projectRoot);
+      break;
+    case "views":
+      writeViewsFromSnapshot(snapshot, projectRoot);
       break;
     default:
       throw new Error(`Unknown domain: ${domain}`);

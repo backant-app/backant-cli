@@ -7,6 +7,7 @@ import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 import { scanFlows } from "../utils/flow-scanner.js";
 import { scanLibFiles, type ScannedLibFile } from "../utils/lib-scanner.js";
+import { scanStudioViews, type ScannedStudioView } from "../utils/view-scanner.js";
 import { generateLiveModels } from "../utils/live-models-generator.js";
 import {
   calculateDomainHash,
@@ -200,6 +201,7 @@ export interface PushSnapshot {
   services?: ServicesConfig;
   assets?: AssetsConfig;
   lib?: ScannedLibFile[];
+  views?: ScannedStudioView[];
   createdAt: string;
 }
 
@@ -228,6 +230,8 @@ interface BackendApiResponse {
     flows?: PushResult;
     services?: PushResult;
     assets?: PushResult;
+    lib?: PushResult;
+    views?: PushResult;
     applicationAuth?: PushResult;
   };
 }
@@ -480,6 +484,7 @@ export function generatePushSnapshot(
   const services = scanServices(projectRoot);
   const assets = scanAssets(projectRoot);
   const libFiles = scanLibFiles(projectRoot);
+  const studioViews = scanStudioViews(projectRoot);
   const models = scanModels(projectRoot);
   const flowsRaw = scanFlows(projectRoot);
   const flows = flowsRaw.map((f) => ({
@@ -530,6 +535,7 @@ export function generatePushSnapshot(
     services: services || undefined,
     assets: assets || undefined,
     lib: libFiles.length > 0 ? libFiles : undefined,
+    views: studioViews.length > 0 ? studioViews : undefined,
     createdAt: new Date().toISOString(),
   };
 }
@@ -559,6 +565,7 @@ export async function pushSnapshot(
     jobs?: string;
     models?: string;
     lib?: string;
+    views?: string;
   },
   env: PushEnv = "dev"
 ): Promise<BackendApiResponse["results"]> {
@@ -636,6 +643,14 @@ export async function pushSnapshot(
     pushRequest.domains.lib = {
       snapshot: snapshot.lib || [],
       ...(lastKnownHashes.lib && { lastKnownHash: lastKnownHashes.lib }),
+    };
+  }
+
+  // Add views domain (`views/**/*.{html,tsx}` — sync additions, updates, and deletions)
+  if ((snapshot.views && snapshot.views.length > 0) || lastKnownHashes.views) {
+    pushRequest.domains.views = {
+      snapshot: snapshot.views || [],
+      ...(lastKnownHashes.views && { lastKnownHash: lastKnownHashes.views }),
     };
   }
 
@@ -808,6 +823,8 @@ export async function pushCommand(
     actions?: string;
     jobs?: string;
     models?: string;
+    lib?: string;
+    views?: string;
   } = {};
 
   if (sourceHashes) {
@@ -822,6 +839,12 @@ export async function pushCommand(
     }
     if (sourceHashes.models) {
       lastKnownHashes.models = sourceHashes.models;
+    }
+    if (sourceHashes.lib) {
+      lastKnownHashes.lib = sourceHashes.lib;
+    }
+    if (sourceHashes.views) {
+      lastKnownHashes.views = sourceHashes.views;
     }
   }
 

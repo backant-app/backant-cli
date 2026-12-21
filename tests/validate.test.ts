@@ -200,7 +200,7 @@ describe("validateProject", () => {
     assert.match(msgs, /delay node delayMs must be a non-negative number/);
     assert.match(msgs, /unknown flowId "missing-subflow"/);
     assert.match(msgs, /ctxPolicy "invalid-policy"/);
-    assert.match(msgs, /human node missing non-empty assignee/);
+    assert.match(msgs, /human node assignee must be a non-empty string when specified/);
     assert.match(msgs, /human\.onTimeout references missing nodeId/);
     assert.match(msgs, /loop node missing non-empty over/);
     assert.match(msgs, /subgraph entry node "innerMissing" not found/);

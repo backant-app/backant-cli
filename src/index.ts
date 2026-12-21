@@ -29,6 +29,7 @@ import { migrateCommand } from "./commands/migrate.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { exportCommand } from "./commands/export.js";
 import { aiCommand } from "./commands/ai.js";
+import { flowsCommand } from "./commands/flows.js";
 import { getCliVersion } from "./utils/package-info.js";
 import { initUpdateNotifier } from "./utils/update-notifier.js";
 import {
@@ -167,6 +168,7 @@ program.addCommand(migrateCommand);
 program.addCommand(mcpCommand);
 program.addCommand(exportCommand);
 program.addCommand(aiCommand());
+program.addCommand(flowsCommand());
 
 const SKIP_AUTO_SKILL_SYNC_COMMANDS = new Set([
   "mcp",

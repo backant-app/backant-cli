@@ -104,7 +104,8 @@ export class HumanPauseSignal extends Error {
     public readonly varName: string,
     public readonly timeoutMs?: number,
     public readonly onTimeout?: string,
-    public readonly reason?: string
+    public readonly reason?: string,
+    public readonly reviewPayload?: unknown
   ) {
     super(\`Paused at human gate \${nodeId}\`);
     this.name = "HumanPauseSignal";
@@ -561,6 +562,7 @@ export async function createDurableFlowEngine(opts: {
                   timeoutMs: err.timeoutMs,
                   onTimeout: err.onTimeout,
                   reason: err.reason,
+                  ...(err.reviewPayload !== undefined ? { reviewPayload: err.reviewPayload } : {}),
                   createdAt: now,
                 };
 
@@ -778,7 +780,14 @@ export async function createDurableFlowEngine(opts: {
         if (expectedResumeGen !== undefined && run.resumeGeneration !== expectedResumeGen) {
           return { ok: false, code: "STALE_GENERATION", error: "Stale resumeGeneration" };
         }
-        if (run.pausedGate.assignee && actor !== run.pausedGate.assignee) {
+        const assignee = run.pausedGate.assignee;
+        if (
+          assignee &&
+          assignee !== "studio" &&
+          assignee !== "any" &&
+          assignee !== "*" &&
+          actor !== assignee
+        ) {
           return { ok: false, code: "FORBIDDEN_ASSIGNEE", error: "Unauthorized assignee" };
         }
         const nextGen = (run.resumeGeneration ?? 0) + 1;
@@ -1429,18 +1438,24 @@ ${pad}}\n`;
         const timeoutMs = typeof node.timeoutMs === "number" ? node.timeoutMs : "undefined";
         const onTimeout = node.onTimeout ? JSON.stringify(String(node.onTimeout)) : "undefined";
         const reason = node.reason ? JSON.stringify(String(node.reason)) : "undefined";
+        const inputMapExpr = node.inputMapping ? `resolveInputMapping(${JSON.stringify(node.inputMapping)}, scope)` : "undefined";
         const step = `${pad}{
 ${pad}  const __path = ${pExpr};
 ${pad}  const __prior = durableHooks?.getNodeRun(__path);
 ${pad}  if (__prior?.status === "completed") {
-${pad}    if (__prior.output && "decision" in __prior.output) vars[${varName}] = __prior.output.decision;
+${pad}    if (__prior.output && "decision" in __prior.output) {
+${pad}      vars[${varName}] = __prior.output.decision;
+${pad}      results[${JSON.stringify(nodeName)}] = __prior.output.decision;
+${pad}    }
 ${pad}  } else if (durableHooks) {
 ${pad}    const __dec = durableHooks.getHumanDecision(__path);
 ${pad}    if (__dec) {
 ${pad}      vars[${varName}] = __dec.decision;
+${pad}      results[${JSON.stringify(nodeName)}] = __dec.decision;
 ${pad}      await durableHooks.checkpoint({ logicalNodePath: __path, nodeId: ${JSON.stringify(nodeId)}, nodeName: ${JSON.stringify(nodeName)}, nodeType: "human", status: "completed", attempt: 1, branchDecision: "decided", output: { decision: __dec.decision, actor: __dec.actor } });
 ${pad}    } else {
-${pad}      throw new HumanPauseSignal(${JSON.stringify(nodeId)}, __path, ${assignee}, ${varName}, ${timeoutMs}, ${onTimeout}, ${reason});
+${pad}      const __reviewPayload = ${inputMapExpr};
+${pad}      throw new HumanPauseSignal(${JSON.stringify(nodeId)}, __path, ${assignee}, ${varName}, ${timeoutMs}, ${onTimeout}, ${reason}, __reviewPayload);
 ${pad}    }
 ${pad}  } else {
 ${pad}    lastResult = { status: "awaiting_human_approval", nodeId: ${JSON.stringify(nodeId)}, assignee: ${assignee}, input: lastResult };

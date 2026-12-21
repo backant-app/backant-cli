@@ -186,6 +186,50 @@ interface BackantModelHandle<TRecord = Record<string, any> & { id: string; reado
   restoreMany(query: Record<string, any>): Promise<{ success: boolean; count?: number; error?: string }>;
 }
 
+interface BackantStreamFrame {
+  seq: number;
+  type: string;
+  timestamp: string;
+  [key: string]: any;
+}
+
+interface BackantStreamsService {
+  publish(
+    channelId: string,
+    event: Record<string, any>,
+    opts?: { ttlSeconds?: number }
+  ): Promise<{ seq: number; channelId: string }>;
+  publishMany(
+    channelId: string,
+    events: Array<Record<string, any>>,
+    opts?: { ttlSeconds?: number }
+  ): Promise<{ lastSeq: number; count: number; channelId: string }>;
+  complete(
+    channelId: string,
+    data?: Record<string, any>,
+    opts?: { ttlSeconds?: number }
+  ): Promise<{ seq: number; channelId: string }>;
+  fail(
+    channelId: string,
+    error: string | { message: string; code?: string },
+    opts?: { ttlSeconds?: number }
+  ): Promise<{ seq: number; channelId: string }>;
+  read(
+    channelId: string,
+    opts?: { afterSeq?: number; limit?: number }
+  ): Promise<{
+    channelId: string;
+    events: BackantStreamFrame[];
+    lastSeq: number;
+    terminal: boolean;
+    status: "active" | "completed" | "failed" | "cancelled";
+  }>;
+  createToken(
+    channelId: string,
+    opts?: { ttlSeconds?: number }
+  ): Promise<{ token: string; eventsPath: string; replayPath: string }>;
+}
+
 interface BackantAssetRecord {
   id: string;
   /** @deprecated Backant assets use \`id\` (or \`assetId\` on ctx.services.*), never \`_id\`. */
@@ -338,6 +382,7 @@ interface BackantServices {
   stt: { transcribe(input: Record<string, any>): Promise<any> };
   alignment: { align(input: Record<string, any>): Promise<any> };
   email: { send(input: { to: string | string[]; subject: string; html?: string; text?: string; from?: string }): Promise<{ id?: string; accepted: boolean }> };
+  streams: BackantStreamsService;
   csv: { export(input: Record<string, any>): Promise<any> };
   json: { export(input: Record<string, any>): Promise<any> };
   video: { render(input: Record<string, any>): Promise<any> };
@@ -482,6 +527,7 @@ interface BackantAIService {
   streamText(input: BackantAIBaseInput & {
     tools?: Array<{ name: string; description?: string; parameters: Record<string, any> }>;
     toolChoice?: "auto" | "none" | "required" | { type: "tool"; toolName: string };
+    streamChannel?: { channelId: string; ttlSeconds?: number; completeOnDone?: boolean };
   }): Promise<{
     readonly stream: ReadableStream<Uint8Array>;
     toSSEResponse(init?: { status?: number; headers?: Record<string, string> }): Response;

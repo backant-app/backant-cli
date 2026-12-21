@@ -11,6 +11,7 @@ import { emitAuth } from "./emitters/auth.js";
 import { emitLiveQuery } from "./emitters/live-query.js";
 import { emitVideoWorker } from "./emitters/video-worker.js";
 import { emitAiService } from "./emitters/ai.js";
+import { emitStreams } from "./emitters/streams.js";
 
 export function compileStandaloneFiles(
   snapshot: StudioSnapshot,
@@ -22,6 +23,7 @@ export function compileStandaloneFiles(
     ...emitFlows(snapshot.flows || [], analysis.capabilities.usesFlowExpressions),
     ...emitJobsAndServices(snapshot, arch),
     ...emitAiService(arch),
+    ...emitStreams(arch),
     ...emitAuth(snapshot, arch),
     ...emitLiveQuery(arch),
     ...emitVideoWorker(arch),

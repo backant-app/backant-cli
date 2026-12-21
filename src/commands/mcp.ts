@@ -9,6 +9,17 @@ import { buildUnifiedOverview } from "./overview.js";
 import { exportModelDataForMcp, request, withServer } from "./data-exploration.js";
 import { fetchAiLogs, fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
 import { runAiCompare, runAiEval } from "./ai.js";
+import {
+  exportFlowEvalCasesForCli,
+  getFlowRunForCli,
+  listDeployedFlows,
+  listFlowRunsForCli,
+  replayFlowRunForCli,
+  resumeFlowRunForCli,
+  selectFlowRunAttemptForCli,
+  triggerOrForkFlowForCli,
+} from "./flows.js";
+import { scanStudioViews } from "../utils/view-scanner.js";
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -374,7 +385,7 @@ export const MCP_TOOLS = [
   {
     name: "backant_inspect_project",
     description:
-      "Inspect a local Backant project's routes, models, jobs, flows, services, and assets in a single structured summary.",
+      "Inspect a local Backant project's routes, models, jobs, flows, views, services, and assets in a single structured summary.",
     inputSchema: {
       type: "object",
       properties: {
@@ -382,6 +393,147 @@ export const MCP_TOOLS = [
           type: "string",
           description: "Path to the Backant project directory (defaults to current working directory).",
         },
+      },
+    },
+  },
+  {
+    name: "backant_flows_list",
+    description:
+      "List deployed Durable Flows in a Backant environment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        server: { type: "string", description: "Target server ID or name." },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_run",
+    description:
+      "Trigger a Durable Flow (or fork from an existing run via forkRun + fromNode) and return runId, studioUrl, operatorUrl, and optional terminal output.",
+    inputSchema: {
+      type: "object",
+      required: ["flowId"],
+      properties: {
+        flowId: { type: "string", description: "Flow ID or record ID." },
+        input: { type: "object", description: "Trigger input payload." },
+        forkRun: { type: "string", description: "Optional source runId to clone completed upstream steps from." },
+        fromNode: { type: "string", description: "Required nodeId to start execution from when forkRun is set." },
+        wait: { type: "boolean", description: "Wait via SSE until the run settles or completes." },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_runs_list",
+    description:
+      "List Durable FlowRuns (use status='waiting' to inspect the pending Human review queue).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        flowId: { type: "string" },
+        status: {
+          type: "string",
+          enum: ["queued", "running", "waiting", "completed", "failed", "cancelled"],
+        },
+        limit: { type: "number" },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_runs_get",
+    description:
+      "Inspect a Durable FlowRun including per-iteration loop traces, immutable flow_node_attempts (every prompt/model override tried on Canvas), humanDecisions, and presigned R2 asset URLs.",
+    inputSchema: {
+      type: "object",
+      required: ["runId"],
+      properties: {
+        runId: { type: "string" },
+        attempts: { type: "boolean", description: "Include immutable flow_node_attempts history (default: true)." },
+        resolveAssets: { type: "boolean", description: "Include presigned download URLs for all referenced assets (default: true)." },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_runs_replay",
+    description:
+      "Replay a single loop iteration (logicalNodePath, e.g. 'paintAllViews[3].paintView') or node with AI model/prompt/aspectRatio overrides—works even while paused at a HumanNode.",
+    inputSchema: {
+      type: "object",
+      required: ["runId"],
+      properties: {
+        runId: { type: "string" },
+        nodeId: { type: "string" },
+        logicalNodePath: { type: "string", description: "Iteration/branch-scoped path (required when setting userPromptOverride inside a loop)." },
+        model: { type: "string" },
+        userPromptOverride: { type: "string" },
+        promptAppend: { type: "string" },
+        systemPromptOverride: { type: "string" },
+        aspectRatio: { type: "string" },
+        imageSize: { type: "string" },
+        pauseAfter: { type: "boolean" },
+        wait: { type: "boolean" },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_runs_select_attempt",
+    description:
+      "Activate a specific historical attempt (v1, v2, v3) as the chosen output for a node or loop iteration, updating parent loop outputs and pending Human review payloads.",
+    inputSchema: {
+      type: "object",
+      required: ["runId", "logicalNodePath", "attempt"],
+      properties: {
+        runId: { type: "string" },
+        logicalNodePath: { type: "string" },
+        attempt: { type: "number" },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_runs_resume",
+    description:
+      "Submit human curation/approval decision JSON to resume a waiting FlowRun.",
+    inputSchema: {
+      type: "object",
+      required: ["runId"],
+      properties: {
+        runId: { type: "string" },
+        decision: { description: "Approved decision JSON payload." },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "backant_flows_eval_export",
+    description:
+      "Export human curation diffs ({ aiDraft, expectedApprovedOutput }) and multi-attempt overrides as regression eval cases.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        flowId: { type: "string" },
+        limit: { type: "number" },
+        server: { type: "string" },
+        env: { type: "string", enum: ["dev", "staging", "prod"] },
+        staging: { type: "boolean" },
       },
     },
   },
@@ -426,6 +578,11 @@ function summarizeProjectSnapshot(projectDir: string) {
     })),
     services: services.map((s: any) => s.name || s.id || s),
     assets: assets.map((a: any) => a.name || a.id || a),
+    views: scanStudioViews(projectDir).map((v) => ({
+      name: v.name,
+      path: v.path,
+      sourceKind: v.sourceKind,
+    })),
   };
 }
 
@@ -713,6 +870,131 @@ export async function callMcpTool(
       case "backant_inspect_project": {
         const projectDir = path.resolve(args.projectDir || process.cwd());
         return textResult(summarizeProjectSnapshot(projectDir));
+      }
+      case "backant_flows_list": {
+        const data = await listDeployedFlows({
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_run": {
+        if (!args.flowId || typeof args.flowId !== "string") {
+          return textResult("Missing required argument: flowId", true);
+        }
+        const data = await triggerOrForkFlowForCli(args.flowId, {
+          inputPayload: args.input,
+          forkRun: typeof args.forkRun === "string" ? args.forkRun : undefined,
+          fromNode: typeof args.fromNode === "string" ? args.fromNode : undefined,
+          wait: Boolean(args.wait),
+          json: true,
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_runs_list": {
+        const data = await listFlowRunsForCli({
+          flow: typeof args.flowId === "string" ? args.flowId : undefined,
+          status: typeof args.status === "string" ? args.status : undefined,
+          limit: args.limit !== undefined ? String(args.limit) : undefined,
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_runs_get": {
+        if (!args.runId || typeof args.runId !== "string") {
+          return textResult("Missing required argument: runId", true);
+        }
+        const data = await getFlowRunForCli(args.runId, {
+          attempts: args.attempts !== false,
+          resolveAssets: args.resolveAssets !== false,
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_runs_replay": {
+        if (!args.runId || typeof args.runId !== "string") {
+          return textResult("Missing required argument: runId", true);
+        }
+        const data = await replayFlowRunForCli(args.runId, {
+          node: typeof args.nodeId === "string" ? args.nodeId : undefined,
+          path:
+            typeof args.logicalNodePath === "string"
+              ? args.logicalNodePath
+              : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          prompt:
+            typeof args.userPromptOverride === "string"
+              ? args.userPromptOverride
+              : undefined,
+          promptAppend:
+            typeof args.promptAppend === "string"
+              ? args.promptAppend
+              : undefined,
+          systemPrompt:
+            typeof args.systemPromptOverride === "string"
+              ? args.systemPromptOverride
+              : undefined,
+          aspectRatio:
+            typeof args.aspectRatio === "string" ? args.aspectRatio : undefined,
+          size: typeof args.imageSize === "string" ? args.imageSize : undefined,
+          pauseAfter: Boolean(args.pauseAfter),
+          wait: Boolean(args.wait),
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_runs_select_attempt": {
+        if (
+          !args.runId ||
+          typeof args.runId !== "string" ||
+          !args.logicalNodePath ||
+          typeof args.logicalNodePath !== "string"
+        ) {
+          return textResult(
+            "Missing required arguments: runId, logicalNodePath, attempt",
+            true
+          );
+        }
+        const data = await selectFlowRunAttemptForCli(args.runId, {
+          path: args.logicalNodePath,
+          attempt: Number(args.attempt),
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_runs_resume": {
+        if (!args.runId || typeof args.runId !== "string") {
+          return textResult("Missing required argument: runId", true);
+        }
+        const data = await resumeFlowRunForCli(args.runId, {
+          decisionPayload: args.decision ?? { approved: true },
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_flows_eval_export": {
+        const data = await exportFlowEvalCasesForCli({
+          flow: typeof args.flowId === "string" ? args.flowId : undefined,
+          limit: args.limit !== undefined ? String(args.limit) : undefined,
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
       }
       default:
         return textResult(`Unknown tool: ${name}`, true);

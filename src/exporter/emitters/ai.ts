@@ -236,10 +236,17 @@ function wrapWavPcm16(pcm: Buffer, sr = 24000): Buffer {
   return Buffer.concat([h, pcm]);
 }
 
-export function createAiService(assets?: {
-  getBuffer?: (assetId: string) => Promise<{ buffer: Buffer; mimeType?: string; filename?: string }>;
-  create?: (opts: { buffer: Buffer; filename: string; mimeType?: string }) => Promise<{ id: string; size?: number }>;
-}) {
+export function createAiService(
+  assets?: {
+    getBuffer?: (assetId: string) => Promise<{ buffer: Buffer; mimeType?: string; filename?: string }>;
+    create?: (opts: { buffer: Buffer; filename: string; mimeType?: string }) => Promise<{ id: string; size?: number }>;
+  },
+  streams?: {
+    publish?: (channelId: string, event: Record<string, unknown>, opts?: { ttlSeconds?: number }) => Promise<any>;
+    complete?: (channelId: string, data?: Record<string, unknown>, opts?: { ttlSeconds?: number }) => Promise<any>;
+    fail?: (channelId: string, error: string, opts?: { ttlSeconds?: number }) => Promise<any>;
+  }
+) {
   async function hydrateMessages(input: any): Promise<any[]> {
     const raw: any[] = [];
     if (input.system) raw.push({ role: "system", content: input.system });
@@ -580,20 +587,37 @@ export function createAiService(assets?: {
     async streamText(input: any) {
       const encoder = new TextEncoder();
       const gen = this.generateText.bind(this);
+      const chId = typeof input?.streamChannel?.channelId === "string" ? input.streamChannel.channelId.trim() : "";
+      const chTtl = input?.streamChannel?.ttlSeconds;
+      const chComplete = Boolean(input?.streamChannel?.completeOnDone);
+      const emit = (controller: ReadableStreamDefaultController<Uint8Array>, ev: Record<string, any>) => {
+        controller.enqueue(encoder.encode(\`event: \${ev.type}\\ndata: \${JSON.stringify(ev)}\\n\\n\`));
+        if (chId && streams?.publish) {
+          void streams.publish(chId, ev, { ttlSeconds: chTtl }).catch(() => {});
+        }
+      };
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           try {
             const res = await gen(input);
-            if (res.text) {
-              controller.enqueue(encoder.encode(\`event: text-delta\\ndata: \${JSON.stringify({ type: "text-delta", textDelta: res.text })}\\n\\n\`));
-            }
+            if (res.text) emit(controller, { type: "text-delta", textDelta: res.text });
             for (const tc of res.toolCalls || []) {
-              controller.enqueue(encoder.encode(\`event: tool-call\\ndata: \${JSON.stringify({ type: "tool-call", toolCall: tc })}\\n\\n\`));
+              emit(controller, { type: "tool-call", toolCall: tc });
             }
-            controller.enqueue(encoder.encode(\`event: usage\\ndata: \${JSON.stringify({ type: "usage", usage: res.usage })}\\n\\n\`));
-            controller.enqueue(encoder.encode(\`event: done\\ndata: \${JSON.stringify({ type: "done", finishReason: res.finishReason, usage: res.usage })}\\n\\n\`));
+            emit(controller, { type: "usage", usage: res.usage });
+            if (chId && chComplete && streams?.complete) {
+              controller.enqueue(encoder.encode(\`event: done\\ndata: \${JSON.stringify({ type: "done", finishReason: res.finishReason, usage: res.usage })}\\n\\n\`));
+              void streams.complete(chId, { finishReason: res.finishReason, usage: res.usage }, { ttlSeconds: chTtl }).catch(() => {});
+            } else {
+              emit(controller, { type: "done", finishReason: res.finishReason, usage: res.usage });
+            }
           } catch (err: any) {
-            controller.enqueue(encoder.encode(\`event: error\\ndata: \${JSON.stringify({ type: "error", error: err?.message || "Stream error" })}\\n\\n\`));
+            const msg = err?.message || "Stream error";
+            controller.enqueue(encoder.encode(\`event: error\\ndata: \${JSON.stringify({ type: "error", error: msg })}\\n\\n\`));
+            if (chId) {
+              if (chComplete && streams?.fail) void streams.fail(chId, msg, { ttlSeconds: chTtl }).catch(() => {});
+              else if (streams?.publish) void streams.publish(chId, { type: "error", error: msg }, { ttlSeconds: chTtl }).catch(() => {});
+            }
           } finally {
             controller.close();
           }
@@ -880,6 +904,131 @@ export function createAiService(assets?: {
           totalTokens: promptTokens,
           cacheHit: false,
           costUsd: computeCostUsd(target.canonicalId, promptTokens, 0, 0, 0),
+          latencyMs,
+        } satisfies AIUsage,
+      };
+    },
+
+    async generateImage(input: any) {
+      const started = Date.now();
+      const target = parseTarget(
+        Array.isArray(input.model)
+          ? input.model[0]
+          : input.model || "gemini/gemini-2.5-flash-image"
+      );
+      const { apiKey, baseURL } = resolveCred(target.provider);
+      const prompt = String(input.prompt || "").trim();
+      if (!prompt) throw new Error("ai.generateImage requires a non-empty prompt");
+      const count = Math.max(1, Math.min(4, Number(input.count) || 1));
+
+      const rawImages: Array<{ buffer: Buffer; mimeType: string; revisedPrompt?: string }> = [];
+
+      if (target.provider === "gemini") {
+        const parts: any[] = [{ text: prompt }];
+        if (Array.isArray(input.images) && assets?.getBuffer) {
+          for (const ref of input.images) {
+            if (ref?.assetId) {
+              const loaded = await assets.getBuffer(ref.assetId);
+              parts.push({
+                inlineData: {
+                  mimeType: ref.mimeType || loaded.mimeType || "image/png",
+                  data: loaded.buffer.toString("base64"),
+                },
+              });
+            }
+          }
+        }
+        const genConfig: Record<string, any> = { responseModalities: ["TEXT", "IMAGE"] };
+        if (input.aspectRatio || input.imageSize) {
+          genConfig.imageConfig = {
+            ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+            ...(input.imageSize ? { imageSize: input.imageSize } : {}),
+          };
+        }
+        const r = await fetch(\`\${baseURL}/models/\${encodeURIComponent(target.model)}:generateContent\`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: genConfig }),
+          signal: input.signal,
+        });
+        if (!r.ok) throw new Error(\`Gemini generateImage error (\${r.status}): \${await r.text()}\`);
+        const d = (await r.json()) as any;
+        for (const cand of d.candidates || []) {
+          for (const p of cand?.content?.parts || []) {
+            if (p?.inlineData?.data) {
+              rawImages.push({
+                buffer: Buffer.from(p.inlineData.data, "base64"),
+                mimeType: p.inlineData.mimeType || "image/png",
+              });
+            }
+          }
+        }
+      } else {
+        const r = await fetch(\`\${baseURL}/images/generations\`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: \`Bearer \${apiKey}\` },
+          body: JSON.stringify({
+            model: target.model,
+            prompt,
+            n: count,
+            response_format: "b64_json",
+          }),
+          signal: input.signal,
+        });
+        if (!r.ok) throw new Error(\`\${target.provider} generateImage error (\${r.status}): \${await r.text()}\`);
+        const d = (await r.json()) as any;
+        for (const item of d.data || []) {
+          if (item?.b64_json) {
+            rawImages.push({
+              buffer: Buffer.from(item.b64_json, "base64"),
+              mimeType: "image/png",
+              revisedPrompt: item.revised_prompt,
+            });
+          }
+        }
+      }
+
+      if (rawImages.length === 0) {
+        throw new Error(\`Provider \${target.provider} returned no image bytes\`);
+      }
+
+      const persisted: Array<{ assetId: string; mimeType: string; size: number; revisedPrompt?: string }> = [];
+      for (let i = 0; i < rawImages.length; i++) {
+        const img = rawImages[i]!;
+        const ext = img.mimeType.includes("jpeg") ? "jpg" : img.mimeType.includes("webp") ? "webp" : "png";
+        const created = assets?.create
+          ? await assets.create({
+              buffer: img.buffer,
+              filename: \`ai-image-\${Date.now()}-\${i + 1}.\${ext}\`,
+              mimeType: img.mimeType,
+            })
+          : { id: \`asset-\${crypto.randomUUID()}\`, size: img.buffer.byteLength };
+        persisted.push({
+          assetId: created.id,
+          mimeType: img.mimeType,
+          size: created.size ?? img.buffer.byteLength,
+          ...(img.revisedPrompt ? { revisedPrompt: img.revisedPrompt } : {}),
+        });
+      }
+
+      const latencyMs = Date.now() - started;
+      const primary = persisted[0]!;
+      return {
+        assetId: primary.assetId,
+        assets: persisted,
+        mimeType: primary.mimeType,
+        size: primary.size,
+        ...(primary.revisedPrompt ? { revisedPrompt: primary.revisedPrompt } : {}),
+        usage: {
+          provider: target.provider,
+          modelUsed: target.canonicalId,
+          promptTokens: 0,
+          cachedTokens: 0,
+          thinkingTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          cacheHit: false,
+          costUsd: 0.04 * persisted.length,
           latencyMs,
         } satisfies AIUsage,
       };

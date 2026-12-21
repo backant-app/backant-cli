@@ -69,3 +69,11 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Flow Debugger SDK (`@backant-app/flow-sdk`)
 Use `@backant-app/flow-sdk` (`BackantFlowViewer` + `@backant-app/flow-sdk/styles.css`) when embedding a read-only Flow Debugger, schema-driven parameter inspector (`nodeParamSchemas`), isolated node testing (`onRunNode`), or step-by-step breakpoint controls (`breakpoints`, `onToggleBreakpoint`) in a React frontend.
+
+## Interactive Flow Studio Workbench, Visual AI, `x-ui` Lenses & `views/`
+
+- **Visual AI Image Generation (`ctx.services.ai.generateImage`):** Generate or edit images with `gemini/gemini-2.5-flash-image`, `gemini/gemini-3-pro-image-preview`, `openai/gpt-image-1`, or `openrouter/*` passing reference `images: [{ assetId }]`. Outputs persist directly to R2 and return `{ assetId, assets, mimeType, size, width, height, usage }`.
+- **`x-ui` Schema Lenses (`TriggerNode.inputSchema` & `HumanNode.decisionSchema`):** Attach UI-only `x-ui` metadata (`model-select`, `asset-picker`, `document-annotator`, `media-trimmer`, `collection-curator`, `prompt`, `slider`, `segmented`, `view`) so Backant Canvas renders visual record selectors, virtualized HTTP-Range PDF page/region maskers, audio trimmers, and gallery curations without custom admin panels or un-exportable backend magic.
+- **Custom Sandboxed Studio Views (`views/*.html` & `views/*.tsx`):** Push custom interactive panels (e.g. 3D Three.js bone selectors or custom editors) via `backant push`. Reference them on any node (`ui: { view: "my-view" }`) or schema field (`x-ui: { control: "view", view: "my-view" }`). Views run inside `<iframe sandbox="allow-scripts">` using `window.backant.{setValue, submit, queryModel}` over `postMessage`.
+- **CLI & MCP Flow Operations (`backant flows`):** Use `backant flows list|run|runs list|runs get|runs replay|runs select-attempt|runs resume|runs cancel|eval-export` (or `backant_flow_*` MCP tools) to trigger runs, pass `--fork-run <runId> --from-node <nodeId>`, share `operatorUrl` (`/workbench/[token]`), inspect `v1/v2/v3` attempts, or export human curation diffs for `backant ai eval`.
+- **Live Flow Events (`@backant-app/live-sdk`):** Use `watchFlowRun({ baseUrl, serverId, env, runId, streamToken, onEvent })` to stream real-time SSE run/node events in external apps.

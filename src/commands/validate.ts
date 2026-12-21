@@ -11,6 +11,7 @@ import {
 } from "../utils/project-config.js";
 import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { scanLibFilesMap } from "../utils/lib-scanner.js";
+import { scanStudioViewsWithDiagnostics } from "../utils/view-scanner.js";
 import {
   compileSandboxUnit,
   mapWithConcurrency,
@@ -2500,10 +2501,14 @@ function validateFlowGraph(
       }
       case "human": {
         if (
-          typeof node.assignee !== "string" ||
-          node.assignee.trim() === ""
+          node.assignee !== undefined &&
+          (typeof node.assignee !== "string" || node.assignee.trim() === "")
         ) {
-          addError(ctx, nodeLabel, "human node missing non-empty assignee");
+          addError(
+            ctx,
+            nodeLabel,
+            "human node assignee must be a non-empty string when specified"
+          );
         }
         if (typeof node.varName !== "string" || node.varName.trim() === "") {
           addError(ctx, nodeLabel, "human node missing non-empty varName");
@@ -2652,6 +2657,12 @@ export function validateProject(
 
   // 7. Validate flows
   validateFlows(projectRoot, config, servicesConfig, assetsConfig, ctx);
+
+  // 7.5 Validate sandboxed Studio Views (`views/*.html` & `views/*.tsx`)
+  const scannedViews = scanStudioViewsWithDiagnostics(projectRoot);
+  for (const issue of scannedViews.issues) {
+    addError(ctx, issue.path, issue.message);
+  }
 
   // 8. TypeScript validation (light check - warning if tsc not available)
   if (!options?.skipTypeScript) {

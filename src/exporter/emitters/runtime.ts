@@ -422,9 +422,17 @@ ${
     optionalImports.push(`import { createLlmService } from "./lib/llm.js";`);
     serviceInits.push(`llm: createLlmService()`);
   }
+  if (arch.services.includes("streams")) {
+    optionalImports.push(`import { createStreamsService, createStreamsRouter } from "./lib/streams.js";`);
+    serviceInits.push(`streams: createStreamsService()`);
+  }
   if (arch.services.includes("ai")) {
     optionalImports.push(`import { createAiService } from "./lib/ai.js";`);
-    serviceInits.push(`ai: createAiService(assets)`);
+    serviceInits.push(
+      arch.services.includes("streams")
+        ? `ai: createAiService(assets, undefined)`
+        : `ai: createAiService(assets)`
+    );
   }
   if (arch.services.includes("email")) {
     optionalImports.push(`import { createEmailService } from "./lib/email.js";`);
@@ -535,6 +543,11 @@ async function main() {
   const services: Record<string, any> = {
     ${serviceInits.join(",\n    ")}
   };
+  ${
+    arch.services.includes("streams") && arch.services.includes("ai")
+      ? `services.ai = createAiService(assets, services.streams);`
+      : ""
+  }
   services.get = async (name: string) => {
     const svc = services[name];
     if (!svc) throw new Error(\`Service "\${name}" is not configured\`);
@@ -593,6 +606,7 @@ async function main() {
   }  const extraRouters = [
     ${arch.auth !== "none" ? "createStandaloneAuthRouter(db)," : ""}
     ${arch.liveQuery !== "none" ? "createLiveQueryRouter(models)," : ""}
+    ${arch.services.includes("streams") ? "createStreamsRouter(services.streams)," : ""}
     ${hasFlows ? "createFlowRunsRouter(flowEngine)," : ""}
   ];
 

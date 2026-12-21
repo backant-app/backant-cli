@@ -15,6 +15,8 @@ export interface TargetHashes {
   actions?: string;
   jobs?: string;
   models?: string;
+  lib?: string;
+  views?: string;
   algorithm?: string;
 }
 
