@@ -1109,6 +1109,30 @@ function emitSubgraphStatements(
         );
   }
 
+  function wrapWithOnError(
+    node: any,
+    nodeId: string,
+    nodeName: string,
+    stepCode: string,
+    pad: string
+  ): string {
+    const onErrorId =
+      typeof node?.onError?.nodeId === "string" &&
+      node.onError.nodeId.trim() !== ""
+        ? node.onError.nodeId.trim()
+        : null;
+    if (!onErrorId || !nodes[onErrorId]) {
+      return stepCode + emitNextChain(node, pad);
+    }
+    const nextCode = emitNextChain(node, pad + "  ");
+    const recoveryCode = emitFrom(onErrorId, pad + "  ");
+    const indentedStep = stepCode
+      .split("\n")
+      .map((line) => (line.length > 0 ? "  " + line : line))
+      .join("\n");
+    return `${pad}try {\n${indentedStep}${nextCode}${pad}} catch (__err: any) {\n${pad}  if (__err instanceof DurableWaitSignal || __err instanceof HumanPauseSignal || __err instanceof FencingMismatchError || flowCtx.signal?.aborted) throw __err;\n${pad}  const __errCtx = { message: __err?.message || String(__err), code: __err?.code, nodeId: ${JSON.stringify(nodeId)}, nodeName: ${JSON.stringify(nodeName)} };\n${pad}  scope.$error = __errCtx;\n${pad}  vars.$error = __errCtx;\n${recoveryCode}${pad}}\n`;
+  }
+
   function emitFrom(nodeId: string | undefined, pad: string): string {
     if (!nodeId || !nodes[nodeId]) return "";
     if (visited.has(`${pad}:${nodeId}`)) return "";
@@ -1153,7 +1177,7 @@ ${pad}      await durableHooks.checkpoint({ logicalNodePath: __path, nodeId: ${J
 ${pad}    }
 ${pad}  }
 ${pad}}\n`;
-        return block + emitNextChain(node, pad);
+        return wrapWithOnError(node, nodeId, nodeName, block, pad);
       }
       case "delay": {
         const ms = Math.max(0, Number(node.delayMs || 0));
@@ -1311,7 +1335,7 @@ ${pad}}\n`;
             )
           : "";
         const step = `${pad}for (let __attempt = 1; __attempt <= ${maxAttempts}; __attempt++) {\n${pad}  try {\n${inner}${pad}    results[${JSON.stringify(nodeName)}] = lastResult;\n${pad}    break;\n${pad}  } catch (err) {\n${pad}    if (err instanceof DurableWaitSignal || err instanceof HumanPauseSignal || err instanceof FencingMismatchError) throw err;\n${pad}    if (__attempt === ${maxAttempts}) throw err;\n${pad}    await new Promise((r) => setTimeout(r, ${backoffMs}));\n${pad}  }\n${pad}}\n`;
-        return step + emitNextChain(node, pad);
+        return wrapWithOnError(node, nodeId, nodeName, step, pad);
       }
       case "loop": {
         const overExpr = JSON.stringify(String(node.over || "[]"));
@@ -1397,7 +1421,7 @@ ${pad}}\n`;
       case "subflow": {
         const targetFlowId = JSON.stringify(String(node.flowId || ""));
         const step = `${pad}if (typeof (flowCtx as any).runSubflow === "function") {\n${pad}  lastResult = await (flowCtx as any).runSubflow(${targetFlowId}, flowCtx);\n${pad}  results[${JSON.stringify(nodeName)}] = lastResult;\n${pad}}\n`;
-        return step + emitNextChain(node, pad);
+        return wrapWithOnError(node, nodeId, nodeName, step, pad);
       }
       case "human": {
         const assignee = JSON.stringify(String(node.assignee || "unassigned"));
@@ -1590,9 +1614,40 @@ ${evalScopeHelper}${body}${outputBlock}  return lastResult;
     .map((f) => `  ${JSON.stringify(f.id)}: flowSnapshot_${toSafeIdentifier(f.id)},`)
     .join("\n");
 
+  const scheduledDefs = sorted
+    .map((f) => {
+      const t = f.flow?.nodes?.[f.flow?.entry];
+      if (t?.triggerType === "schedule" && t?.schedule?.enabled && t?.schedule?.cron) {
+        return {
+          flowId: f.id,
+          cron: String(t.schedule.cron),
+          timezone: t.schedule.timezone ? String(t.schedule.timezone) : undefined,
+          input: t.schedule.input ?? {},
+        };
+      }
+      return null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const webhookDefs = sorted
+    .map((f) => {
+      const t = f.flow?.nodes?.[f.flow?.entry];
+      if (t?.triggerType === "webhook" && t?.webhook?.enabled) {
+        return {
+          flowId: f.id,
+          secretEnvKey: t.webhook.secretEnvKey ? String(t.webhook.secretEnvKey) : undefined,
+          headerName: t.webhook.headerName ? String(t.webhook.headerName) : "x-backant-webhook-secret",
+        };
+      }
+      return null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
   files.push({
     path: "src/flows/index.ts",
-    content: `import type { BackantContext } from "../lib/context.js";
+    content: `import { timingSafeEqual } from "node:crypto";
+import { Router, type Request, type Response } from "express";
+import type { BackantContext } from "../lib/context.js";
 import type { DurableExecutionHooks } from "../lib/flow-engine.js";
 ${imports}
 
@@ -1606,6 +1661,52 @@ ${mapEntries}
 export const flowSnapshots: Record<string, any> = {
 ${snapEntries}
 };
+
+export const scheduledFlows = ${JSON.stringify(scheduledDefs, null, 2)} as const;
+
+export const webhookFlows = ${JSON.stringify(webhookDefs, null, 2)} as const;
+
+export async function registerScheduledFlows(queue: {
+  upsertJobScheduler: (id: string, repeatOpts: { pattern: string; tz?: string }, jobTemplate: { name: string; data: any }) => Promise<any>;
+}): Promise<void> {
+  for (const item of scheduledFlows) {
+    await queue.upsertJobScheduler(
+      \`flow-schedule:\${item.flowId}\`,
+      { pattern: item.cron, ...(item.timezone ? { tz: item.timezone } : {}) },
+      { name: "flow", data: { flowId: item.flowId, trigger: item.input } }
+    );
+  }
+}
+
+export function createFlowWebhookRouter(
+  createContext: (req: Request) => BackantContext
+): Router {
+  const router = Router();
+  for (const wh of webhookFlows) {
+    router.post(\`/webhooks/\${wh.flowId}\`, async (req: Request, res: Response) => {
+      if (wh.secretEnvKey) {
+        const expected = process.env[wh.secretEnvKey] || "";
+        const raw = req.headers[wh.headerName.toLowerCase()];
+        const provided = Array.isArray(raw) ? raw[0] : String(raw || "");
+        const clean = provided.startsWith("Bearer ") ? provided.slice(7).trim() : provided.trim();
+        const a = Buffer.from(expected, "utf8");
+        const b = Buffer.from(clean, "utf8");
+        if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+          res.status(401).json({ success: false, error: "Invalid webhook secret" });
+          return;
+        }
+      }
+      const fn = flows[wh.flowId];
+      if (!fn) {
+        res.status(404).json({ success: false, error: "Flow not found" });
+        return;
+      }
+      const result = await fn(createContext(req));
+      res.status(202).json({ success: true, data: result });
+    });
+  }
+  return router;
+}
 `,
   });
 

@@ -4,6 +4,14 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.27] - 2026-12-21
+
+### Added
+- **Flow Error Recovery (`onError`), Scheduled Cron & Webhook Triggers Export Parity**:
+  - Compiled `onError` branches on `action`, `retry`, and `subflow` nodes to idiomatic `try { ... } catch (__err) { ... }` TypeScript blocks in `backant export`.
+  - Emitted `registerScheduledFlows` (BullMQ `upsertJobScheduler`) and `createFlowWebhookRouter` (Express webhook ingress with timing-safe secret check) in `src/flows/index.ts`.
+  - Updated `backant` agent skill docs for `onError`, `triggerType: "schedule" | "webhook"`, and connector templates.
+
 ## [0.7.26] - 2026-12-21
 
 ### Added
