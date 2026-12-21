@@ -37,9 +37,11 @@ const auth = createAuthSDK({
 });
 
 // Ensure user is authenticated (via auth.login / OAuth / magic link)
-// Upload a File or Blob (single PUT <= 10 MB, automatic multipart > 10 MB)
+// Upload a File or Blob (single PUT <= 10 MB with automatic SHA-256 deduplication by default; automatic multipart > 10 MB)
 const { success, data: asset, error } = await auth.storage.upload(file, {
   visibility: "private", // "private" | "public" | "restricted"
+  // deduplicate: false, // optional: set false to force a fresh copy instead of reusing identical caller-owned SHA-256 asset
+  // ttlSeconds: 86400,  // optional: auto-expire unreferenced temporary assets
   onProgress: (percent) => console.log(`Upload ${percent}%`),
 });
 
@@ -59,9 +61,10 @@ await auth.storage.delete(asset.id);
 
 ### Runtime HTTP Endpoints (`/:serverId/:env/storage`)
 Accepts Application Auth session Bearer tokens (plus optional `x-organization-id`) or Platform Owner JWTs:
-- `POST /uploads/presign`, `POST /uploads/:uploadId/complete`
+- `POST /uploads/presign`, `POST /uploads/:uploadId/complete` (supports `checksum`, `deduplicate`, and `ttlSeconds`; returns `mode: "deduplicated"` with existing `asset` when matched in the same caller/visibility scope)
 - `POST /uploads/multipart/init`, `POST /uploads/multipart/:uploadId/parts`, `POST /uploads/multipart/:uploadId/complete`, `POST /uploads/multipart/:uploadId/abort`
 - `GET /assets`, `GET /assets/:assetId`, `POST /assets/:assetId/signed-url`, `DELETE /assets/:assetId`
+- Project Owner cleanup: `GET /orphans`, `POST /orphans/purge`, `POST /assets/bulk-delete` (protects assets referenced by `modelData` and active/waiting Durable Flows)
 - Serve / Range streaming: `GET /api/assets/:assetId` (optional `?download=1` or `?redirect=1`)
 
 ## 2. Backend Actions, Flows & Jobs (`ctx.assets`)
@@ -71,7 +74,7 @@ Built-in storage is enabled by default — no `assets/storage.json` is needed un
 ```ts
 const saved = await ctx.assets.create(
   { buffer, mimeType: "image/png" }, // buffer accepts Buffer, Uint8Array, ArrayBuffer, or { buffer: base64Str, encoding: "base64" }
-  { visibility: "private", metadata: { filename: "avatar.png" } }
+  { visibility: "private", metadata: { filename: "avatar.png" }, deduplicate: true } // optional: deduplicate, ttlSeconds
 );
 
 const signed = await ctx.assets.getSignedUrl(saved.id, { expiresInSeconds: 300 });
