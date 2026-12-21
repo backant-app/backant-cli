@@ -49,6 +49,11 @@ const PRICING: Record<string, PricingSpec> = {
   "gpt-4o-mini": { inUsd: 0.15, cachedUsd: 0.075, outUsd: 0.60 },
   "gpt-4o-mini-tts": { inUsd: 0.60, cachedUsd: 0.30, outUsd: 12.0, ttsCharUsd: 15.0 },
   "tts-1": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 15.0 },
+  "whisper-1": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsSecUsd: 0.006 / 60 },
+  "gpt-4o-mini-transcribe": { inUsd: 1.25, cachedUsd: 1.25, outUsd: 5.0, ttsSecUsd: 0.003 / 60 },
+  "gpt-4o-transcribe": { inUsd: 2.50, cachedUsd: 2.50, outUsd: 10.0, ttsSecUsd: 0.006 / 60 },
+  "whisper-large-v3-turbo": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsSecUsd: 0.04 / 3600 },
+  "whisper-large-v3": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsSecUsd: 0.111 / 3600 },
   "claude-sonnet-4": { inUsd: 3.0, cachedUsd: 0.30, outUsd: 15.0 },
   "claude-3-5-haiku": { inUsd: 0.80, cachedUsd: 0.08, outUsd: 4.0 },
   "qwen3-flash": { inUsd: 0.08, cachedUsd: 0.02, outUsd: 0.32 },
@@ -69,6 +74,8 @@ function parseTarget(spec: string): { provider: string; model: string; canonical
       ? "gemini"
       : lower.startsWith("claude")
       ? "anthropic"
+      : lower.startsWith("whisper-large-v3") || lower.startsWith("distil-whisper")
+      ? "groq"
       : lower.startsWith("qwen")
       ? "qwen"
       : lower.startsWith("deepseek")
@@ -81,7 +88,7 @@ function parseTarget(spec: string): { provider: string; model: string; canonical
   const prefix = trimmed.slice(0, idx).toLowerCase();
   const rest = trimmed.slice(idx + 1);
   const aliases: Record<string, string> = { google: "gemini", dashscope: "qwen", claude: "anthropic" };
-  const known = new Set(["gemini", "openai", "anthropic", "qwen", "deepseek", "openrouter", "elevenlabs"]);
+  const known = new Set(["gemini", "openai", "anthropic", "groq", "qwen", "deepseek", "openrouter", "elevenlabs"]);
   const provider = known.has(prefix) ? prefix : aliases[prefix] || "openrouter";
   const model = known.has(prefix) || aliases[prefix] ? rest : trimmed;
   return { provider, model, canonicalId: \`\${provider}/\${model}\` };
@@ -92,6 +99,7 @@ function resolveCred(provider: string): { apiKey: string; baseURL: string } {
     gemini: { keys: ["GEMINI_API_KEY", "GOOGLE_API_KEY"], base: "https://generativelanguage.googleapis.com/v1beta", baseKey: "GEMINI_BASE_URL" },
     openai: { keys: ["OPENAI_API_KEY"], base: "https://api.openai.com/v1", baseKey: "OPENAI_BASE_URL" },
     anthropic: { keys: ["ANTHROPIC_API_KEY"], base: "https://api.anthropic.com/v1", baseKey: "ANTHROPIC_BASE_URL" },
+    groq: { keys: ["GROQ_API_KEY"], base: "https://api.groq.com/openai/v1", baseKey: "GROQ_BASE_URL" },
     qwen: { keys: ["DASHSCOPE_API_KEY", "QWEN_API_KEY"], base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", baseKey: "DASHSCOPE_BASE_URL" },
     deepseek: { keys: ["DEEPSEEK_API_KEY"], base: "https://api.deepseek.com/v1", baseKey: "DEEPSEEK_BASE_URL" },
     openrouter: { keys: ["OPENROUTER_API_KEY"], base: "https://openrouter.ai/api/v1", baseKey: "OPENROUTER_BASE_URL" },
@@ -263,12 +271,36 @@ export function createAiService(assets?: {
     const { apiKey, baseURL } = resolveCred(target.provider);
     if (target.provider === "gemini") {
       const sys = msgs.filter((m) => m.role === "system").map((m) => typeof m.content === "string" ? m.content : "").join("\\n\\n");
-      const contents = msgs.filter((m) => m.role !== "system").map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: typeof m.content === "string"
-          ? [{ text: m.content }]
-          : m.content.map((p: any) => p.type === "text" ? { text: p.text } : { inlineData: { mimeType: p.mimeType, data: p.base64 } }),
-      }));
+      const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
+      for (const m of msgs.filter((x) => x.role !== "system")) {
+        const gRole: "user" | "model" = m.role === "assistant" ? "model" : "user";
+        const gParts =
+          m.role === "tool" && typeof m.content === "string"
+            ? [{ functionResponse: { ...(m.toolCallId ? { id: m.toolCallId } : {}), name: m.name || "tool", response: { result: m.content } } }]
+            : typeof m.content === "string"
+            ? [{ text: m.content }]
+            : m.content.map((p: any) =>
+                p.type === "text"
+                  ? { text: p.text }
+                  : p.type === "tool-call"
+                  ? {
+                      functionCall: { ...(p.toolCallId ? { id: p.toolCallId } : {}), name: p.toolName, args: p.args || {} },
+                      ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+                    }
+                  : p.type === "tool-result"
+                  ? {
+                      functionResponse: {
+                        ...(p.toolCallId ? { id: p.toolCallId } : {}),
+                        name: p.toolName,
+                        response: p.result && typeof p.result === "object" && !Array.isArray(p.result) ? p.result : { result: p.result },
+                      },
+                    }
+                  : { inlineData: { mimeType: p.mimeType, data: p.base64 } }
+              );
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === gRole) prev.parts.push(...gParts);
+        else contents.push({ role: gRole, parts: gParts });
+      }
 
       let cachedName: string | undefined;
       let activeContents = contents;
@@ -313,12 +345,17 @@ export function createAiService(assets?: {
         generationConfig.responseMimeType = "application/json";
       }
 
+      const geminiTools = Array.isArray(opts.tools) && opts.tools.length > 0
+        ? [{ functionDeclarations: opts.tools.map((t: any) => ({ name: t.name, description: t.description || "", parameters: t.parameters })) }]
+        : undefined;
+
       const res = await fetch(\`\${baseURL}/models/\${encodeURIComponent(target.model)}:generateContent\`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: activeContents,
           ...(cachedName ? { cachedContent: cachedName } : sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}),
+          ...(geminiTools && !cachedName ? { tools: geminiTools } : {}),
           generationConfig,
         }),
         signal: opts.signal,
@@ -327,11 +364,23 @@ export function createAiService(assets?: {
       const data = (await res.json()) as any;
       const parts = data?.candidates?.[0]?.content?.parts || [];
       const text = parts.filter((p: any) => !p.thought && p.text).map((p: any) => p.text).join("");
+      const toolCalls = parts
+        .map((p: any, idx: number) =>
+          p?.functionCall && typeof p.functionCall.name === "string"
+            ? {
+                toolCallId: p.functionCall.id || \`call_\${idx}_\${p.functionCall.name}\`,
+                toolName: p.functionCall.name,
+                args: p.functionCall.args || {},
+                ...(typeof p.thoughtSignature === "string" && p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+              }
+            : null
+        )
+        .filter(Boolean);
       const u = data?.usageMetadata || {};
       return {
         text,
-        toolCalls: [],
-        finishReason: "stop" as const,
+        toolCalls,
+        finishReason: toolCalls.length > 0 ? ("tool-calls" as const) : ("stop" as const),
         promptTokens: Number(u.promptTokenCount || 0),
         cachedTokens: Number(u.cachedContentTokenCount || 0),
         thinkingTokens: Number(u.thoughtsTokenCount || 0),
@@ -535,7 +584,12 @@ export function createAiService(assets?: {
         async start(controller) {
           try {
             const res = await gen(input);
-            controller.enqueue(encoder.encode(\`event: text-delta\\ndata: \${JSON.stringify({ type: "text-delta", textDelta: res.text })}\\n\\n\`));
+            if (res.text) {
+              controller.enqueue(encoder.encode(\`event: text-delta\\ndata: \${JSON.stringify({ type: "text-delta", textDelta: res.text })}\\n\\n\`));
+            }
+            for (const tc of res.toolCalls || []) {
+              controller.enqueue(encoder.encode(\`event: tool-call\\ndata: \${JSON.stringify({ type: "tool-call", toolCall: tc })}\\n\\n\`));
+            }
             controller.enqueue(encoder.encode(\`event: usage\\ndata: \${JSON.stringify({ type: "usage", usage: res.usage })}\\n\\n\`));
             controller.enqueue(encoder.encode(\`event: done\\ndata: \${JSON.stringify({ type: "done", finishReason: res.finishReason, usage: res.usage })}\\n\\n\`));
           } catch (err: any) {
@@ -646,6 +700,132 @@ export function createAiService(assets?: {
               audioSeconds: durationSec,
               cacheHit: false,
               costUsd: computeCostUsd(target.canonicalId, 0, 0, 0, 0, chars, durationSec),
+              latencyMs,
+            } satisfies AIUsage,
+          };
+        } catch (err) {
+          lastErr = err;
+          if (i === targets.length - 1) throw err;
+        }
+      }
+      throw lastErr;
+    },
+
+    async transcribe(input: any) {
+      const started = Date.now();
+      const src = input.audio || {};
+      const assetId = (src.assetId || input.assetId || "").trim();
+      let buf: Buffer;
+      let mimeType = (src.mimeType || input.mimeType || "").trim();
+      let filename = (src.filename || input.filename || "").trim();
+      if (assetId) {
+        if (!assets?.getBuffer) throw new Error("Storage adapter is required to transcribe audio assetId");
+        const loaded = await assets.getBuffer(assetId);
+        buf = Buffer.isBuffer(loaded.buffer) ? loaded.buffer : Buffer.from(loaded.buffer);
+        mimeType = mimeType || loaded.mimeType || "audio/wav";
+        filename = filename || loaded.filename || "audio.wav";
+      } else if (src.buffer) {
+        buf = Buffer.isBuffer(src.buffer) ? src.buffer : Buffer.from(src.buffer);
+        mimeType = mimeType || "audio/wav";
+        filename = filename || "audio.wav";
+      } else {
+        const rawB64 = String(src.base64 || input.base64 || "").trim();
+        if (!rawB64) throw new Error("ai.transcribe requires audio assetId, buffer, or base64");
+        const comma = rawB64.startsWith("data:") ? rawB64.indexOf(";base64,") : -1;
+        if (!mimeType && comma > 5) mimeType = rawB64.slice(5, comma);
+        buf = Buffer.from((comma >= 0 ? rawB64.slice(comma + 8) : rawB64).replace(/\\s+/g, ""), "base64");
+        mimeType = mimeType || "audio/webm";
+        filename = filename || "audio.webm";
+      }
+
+      const defaultModels = process.env.GROQ_API_KEY
+        ? ["groq/whisper-large-v3-turbo"]
+        : process.env.OPENAI_API_KEY
+        ? ["openai/gpt-4o-mini-transcribe"]
+        : ["gemini/gemini-2.5-flash"];
+      const targets = (Array.isArray(input.model) ? input.model : input.model ? [input.model] : defaultModels).map(parseTarget);
+
+      let lastErr: any;
+      for (let i = 0; i < targets.length; i++) {
+        try {
+          const target = targets[i];
+          const { apiKey, baseURL } = resolveCred(target.provider);
+          if (target.provider === "gemini") {
+            const r = await callSingleProvider(
+              target,
+              [{
+                role: "user",
+                content: [
+                  { type: "audio", mimeType, base64: buf.toString("base64") },
+                  { type: "text", text: \`Transcribe verbatim. Output ONLY the transcript.\${input.language ? \` Language: \${input.language}.\` : ""}\${input.prompt ? \` Hints: \${input.prompt}\` : ""}\` },
+                ],
+              }],
+              { temperature: input.temperature ?? 0, signal: input.signal }
+            );
+            const durationSec = input.durationSec || Math.max(0.5, Math.round((buf.byteLength / 16000) * 1000) / 1000);
+            const latencyMs = Date.now() - started;
+            return {
+              text: r.text.trim(),
+              ...(input.language ? { language: input.language } : {}),
+              durationSec,
+              usage: {
+                provider: target.provider,
+                modelUsed: target.canonicalId,
+                ...(i > 0 ? { fallbackFrom: targets[0].canonicalId } : {}),
+                promptTokens: r.promptTokens,
+                cachedTokens: r.cachedTokens,
+                thinkingTokens: r.thinkingTokens,
+                completionTokens: r.completionTokens,
+                totalTokens: r.promptTokens + r.thinkingTokens + r.completionTokens,
+                audioSeconds: durationSec,
+                cacheHit: r.cacheHit,
+                costUsd: computeCostUsd(target.canonicalId, r.promptTokens, r.cachedTokens, r.thinkingTokens, r.completionTokens, 0, durationSec),
+                latencyMs,
+              } satisfies AIUsage,
+            };
+          }
+
+          const isGpt4o = target.model.toLowerCase().includes("gpt-4o");
+          const form = new FormData();
+          form.append("file", new Blob([buf], { type: mimeType }), filename);
+          form.append("model", target.model);
+          form.append("response_format", isGpt4o ? "json" : "verbose_json");
+          if (input.language) form.append("language", input.language);
+          if (input.prompt) form.append("prompt", input.prompt);
+          if (input.temperature !== undefined) form.append("temperature", String(input.temperature));
+
+          const res = await fetch(\`\${baseURL}/audio/transcriptions\`, {
+            method: "POST",
+            headers: { Authorization: \`Bearer \${apiKey}\` },
+            body: form,
+            signal: input.signal,
+          });
+          if (!res.ok) throw new Error(\`\${target.provider} transcribe error (\${res.status}): \${await res.text()}\`);
+          const data = (await res.json()) as any;
+          const durationSec = Number(data?.duration || input.durationSec || Math.max(0.5, buf.byteLength / 16000));
+          const segments = Array.isArray(data?.segments)
+            ? data.segments.map((s: any, idx: number) => ({ id: s?.id ?? idx, startSec: Number(s?.start ?? 0), endSec: Number(s?.end ?? 0), text: String(s?.text ?? "").trim() }))
+            : undefined;
+          const promptTokens = Number(data?.usage?.input_tokens || data?.usage?.prompt_tokens || 0);
+          const completionTokens = Number(data?.usage?.output_tokens || data?.usage?.completion_tokens || 0);
+          const latencyMs = Date.now() - started;
+          return {
+            text: String(data?.text ?? "").trim(),
+            ...(data?.language || input.language ? { language: data?.language || input.language } : {}),
+            durationSec: Math.round(durationSec * 1000) / 1000,
+            ...(segments ? { segments } : {}),
+            usage: {
+              provider: target.provider,
+              modelUsed: target.canonicalId,
+              ...(i > 0 ? { fallbackFrom: targets[0].canonicalId } : {}),
+              promptTokens,
+              cachedTokens: 0,
+              thinkingTokens: 0,
+              completionTokens,
+              totalTokens: promptTokens + completionTokens,
+              audioSeconds: durationSec,
+              cacheHit: false,
+              costUsd: computeCostUsd(target.canonicalId, promptTokens, 0, 0, completionTokens, 0, durationSec),
               latencyMs,
             } satisfies AIUsage,
           };

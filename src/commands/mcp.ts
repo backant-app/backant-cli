@@ -8,7 +8,7 @@ import { readSkillDocument } from "./skill.js";
 import { buildUnifiedOverview } from "./overview.js";
 import { exportModelDataForMcp, request, withServer } from "./data-exploration.js";
 import { fetchAiLogs, fetchExecutionLog, fetchExecutionLogs } from "./logs.js";
-import { runAiCompare } from "./ai.js";
+import { runAiCompare, runAiEval } from "./ai.js";
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -244,6 +244,70 @@ export const MCP_TOOLS = [
         logicalNodePath: { type: "string", description: "Optional logicalNodePath filter." },
         temperature: { type: "string", description: "Optional override temperature (0..2)." },
         thinking: { type: "string", description: "Optional override thinking level." },
+        server: { type: "string", description: "Target server ID or name." },
+        env: {
+          type: "string",
+          enum: ["dev", "staging", "prod"],
+          description: "Target environment (default: dev).",
+        },
+        staging: {
+          type: "boolean",
+          description: "Target the staging Backant stack instead of Cloud production.",
+        },
+      },
+    },
+  },
+  {
+    name: "backant_ai_eval",
+    description:
+      "Run a dataset of AI regression cases (from a .jsonl/.json file or inline cases array) against one or more models and compare passRate, schemaPassRate, deterministic assertions, optional LLM-as-judge score, latency, and costUsd.",
+    inputSchema: {
+      type: "object",
+      required: ["models"],
+      properties: {
+        dataset: {
+          type: "string",
+          description: "Optional path to a .jsonl or .json dataset file.",
+        },
+        cases: {
+          type: "array",
+          description:
+            "Optional inline evaluation cases array ({ id, system, prompt, messages, schema, expect: { contains, notContains, regex, equals }, rubric }).",
+          items: { type: "object" },
+        },
+        models: {
+          type: "string",
+          description:
+            "Comma-separated model IDs (e.g. gemini/gemini-2.5-flash,qwen/qwen3-flash).",
+        },
+        schema: {
+          type: "string",
+          description: "Optional shared JSON Schema file path or inline JSON string.",
+        },
+        systemPrompt: {
+          type: "string",
+          description: "Optional shared system prompt string or file path.",
+        },
+        rubric: {
+          type: "string",
+          description: "Optional LLM-as-judge grading rubric.",
+        },
+        judgeModel: {
+          type: "string",
+          description: "Optional judge model ID (default: gemini/gemini-2.5-flash).",
+        },
+        temperature: {
+          type: "string",
+          description: "Optional override temperature (0..2).",
+        },
+        thinking: {
+          type: "string",
+          description: "Optional thinking level (none|minimal|low|medium|high).",
+        },
+        concurrency: {
+          type: "string",
+          description: "Optional parallel case concurrency (default: 4).",
+        },
         server: { type: "string", description: "Target server ID or name." },
         env: {
           type: "string",
@@ -614,6 +678,28 @@ export async function callMcpTool(
           logicalNodePath: args.logicalNodePath,
           temperature: args.temperature,
           thinking: args.thinking,
+          server: args.server,
+          env: args.env,
+          ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),
+        });
+        return textResult(data);
+      }
+      case "backant_ai_eval": {
+        const data = await runAiEval({
+          dataset: typeof args.dataset === "string" ? args.dataset : undefined,
+          cases: Array.isArray(args.cases) ? args.cases : undefined,
+          models: String(args.models || ""),
+          schema: typeof args.schema === "string" ? args.schema : undefined,
+          systemPrompt:
+            typeof args.systemPrompt === "string" ? args.systemPrompt : undefined,
+          rubric: typeof args.rubric === "string" ? args.rubric : undefined,
+          judgeModel:
+            typeof args.judgeModel === "string" ? args.judgeModel : undefined,
+          temperature:
+            args.temperature !== undefined ? String(args.temperature) : undefined,
+          thinking: typeof args.thinking === "string" ? args.thinking : undefined,
+          concurrency:
+            args.concurrency !== undefined ? String(args.concurrency) : undefined,
           server: args.server,
           env: args.env,
           ...(args.staging ? { url: "https://staging-api.backant.app" } : {}),

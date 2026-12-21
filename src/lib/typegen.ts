@@ -391,7 +391,7 @@ type BackantAIContentPart =
   | { type: "image"; assetId?: string; url?: string; base64?: string; mimeType?: string; detail?: "auto" | "low" | "high" }
   | { type: "file"; assetId?: string; base64?: string; mimeType?: string; filename?: string }
   | { type: "audio"; assetId?: string; base64?: string; mimeType?: string }
-  | { type: "tool-call"; toolCallId: string; toolName: string; args: Record<string, any> }
+  | { type: "tool-call"; toolCallId: string; toolName: string; args: Record<string, any>; thoughtSignature?: string }
   | { type: "tool-result"; toolCallId: string; toolName: string; result: unknown; isError?: boolean };
 
 interface BackantAIMessage {
@@ -460,7 +460,7 @@ interface BackantAIService {
   }): Promise<{
     text: string;
     thinkingText?: string;
-    toolCalls: Array<{ toolCallId: string; toolName: string; args: Record<string, any> }>;
+    toolCalls: Array<{ toolCallId: string; toolName: string; args: Record<string, any>; thoughtSignature?: string }>;
     finishReason: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown";
     usage: BackantAIUsage;
   }>;
@@ -505,6 +505,29 @@ interface BackantAIService {
     size: number;
     durationSec: number;
     sectionTimings: Array<{ id: string; startSec: number; endSec: number; durationSec: number; characters: number }>;
+    usage: BackantAIUsage;
+  }>;
+  transcribe(input: {
+    model?: string | readonly string[];
+    audio?: { assetId?: string; base64?: string; buffer?: BackantBinaryLike | Uint8Array; mimeType?: string; filename?: string };
+    assetId?: string;
+    base64?: string;
+    mimeType?: string;
+    filename?: string;
+    language?: string;
+    prompt?: string;
+    temperature?: number;
+    timestamps?: boolean | Array<"word" | "segment">;
+    durationSec?: number;
+    stepName?: string;
+    metadata?: Record<string, any>;
+    signal?: AbortSignal;
+  }): Promise<{
+    text: string;
+    language?: string;
+    durationSec: number;
+    segments?: Array<{ id?: number; startSec: number; endSec: number; text: string }>;
+    words?: Array<{ word: string; startSec: number; endSec: number }>;
     usage: BackantAIUsage;
   }>;
   embed(input: {

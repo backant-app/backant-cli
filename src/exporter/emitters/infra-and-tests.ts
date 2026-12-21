@@ -210,6 +210,7 @@ CMD ["node", "dist/index.js"]
       "GEMINI_API_KEY=",
       "OPENAI_API_KEY=",
       "ANTHROPIC_API_KEY=",
+      "GROQ_API_KEY=",
       "DASHSCOPE_API_KEY=",
       "OPENROUTER_API_KEY=",
     ]) {

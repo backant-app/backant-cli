@@ -134,7 +134,7 @@ backant export --json                    # machine-readable export & verificatio
 
 - **Application Auth & RBAC:** JWT + scrypt, wildcard policies, per-request `modelAccess` tenant isolation, immutable ownership guards, TOTP MFA + recovery codes, Google/GitHub OAuth, magic-link & password-reset lifecycles, Organizations & invitations.
 - **Realtime & Orchestration:** Live Query SSE (`/api/live-query/*`), Durable Flow DAG Engine (all 10 node types backed by MongoDB `flow_runs` / `flow_node_runs` / transactional `flow_outbox` + BullMQ `flow-execution-queue`, visual `onError` recovery branches, `schedule` cron & `webhook` triggers, fencing tokens, retry-stable `ctx.idempotencyKey`, declarative `loop`/`parallel` `maxConcurrency` & `rateLimit`, worker-releasing `delay`/`human` waits, and `/flows/runs/:runId` inspection/cancel/resume/replay), and BullMQ + Redis background jobs.
-- **Storage, Media, AI & Services:** Unified AI & Sectioned Speech (`ctx.services.ai.{generateText, generateObject, streamText, speech, embed}` with R2 `{ assetId }` multimodal, context caching, model fallback, and `usage.costUsd`), S3/Cloudflare R2 (`@aws-sdk/client-s3`), Gotenberg HTML→PDF, PyMuPDF Parser, LibreOffice Convert, ZIP/XML Archive, Sharp Image, FFmpeg Media, OpenAI/Groq LLM, Whisper STT, TTS, Image, Resend/SMTP Email, CSV/JSON, Audio Alignment, and Chromium + FFmpeg Canvas Video Render Worker (`Dockerfile.video-worker`).
+- **Storage, Media, AI & Services:** Unified AI, Speech & Transcription (`ctx.services.ai.{generateText, generateObject, streamText, speech, transcribe, embed}` with R2 `{ assetId }` multimodal, multi-turn `thoughtSignature` tool-call fidelity, context caching, model fallback, and `usage.costUsd`), S3/Cloudflare R2 (`@aws-sdk/client-s3`), Gotenberg HTML→PDF, PyMuPDF Parser, LibreOffice Convert, ZIP/XML Archive, Sharp Image, FFmpeg Media, OpenAI/Groq LLM, Whisper STT, TTS, Image, Resend/SMTP Email, CSV/JSON, Audio Alignment, and Chromium + FFmpeg Canvas Video Render Worker (`Dockerfile.video-worker`).
 - **Self-Verifying:** Runs dependency isolation (`0` Backant deps), `npm install`, `tsc`, and generated behavioral smoke tests automatically before completing. Unused capabilities are omitted cleanly.
 
 ### Push, Pull, Format & Snapshot
@@ -183,8 +183,9 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant snapshot [--out <file>]` | Compile a single-file JSON definition snapshot |
 | `backant export [--out <dir>]` | Deterministically compile & self-verify a standalone Express + TypeScript + MongoDB + Zod backend (zero Backant runtime deps) |
 | `backant inspect` / `backant data` | Inspect live model schemas, query records, clone/sync models & assets across envs with PII anonymization (`backant data clone` / `sync`), and export NDJSON (`backant data export`) |
-| `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_inspect_project`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`, `backant_logs_list`, `backant_logs_get`, `backant_call_endpoint`) |
-| `backant logs` | Stream and filter action/flow execution logs and trace IDs |
+| `backant ai` | Compare recorded AI spans across models (`backant ai compare`) and run JSONL/JSON dataset regression & LLM-as-judge evaluations (`backant ai eval`) |
+| `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_inspect_project`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`, `backant_logs_list`, `backant_logs_get`, `backant_logs_ai`, `backant_ai_compare`, `backant_ai_eval`, `backant_call_endpoint`) |
+| `backant logs` | Stream and filter action/flow/AI execution logs (`backant logs list`, `get`, `ai`) and trace IDs |
 | `backant auth` | Configure application auth templates, BYOP email, and organizations |
 | `backant storage` | Manage Cloudflare R2 presigned/multipart uploads and asset records |
 | `backant secrets` | Manage encrypted environment secrets and Account Vault links |

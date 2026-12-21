@@ -6,6 +6,7 @@ import path from "node:path";
 import { analyzeSnapshot, selectArchitecture } from "../src/exporter/analyzer.js";
 import { compileStandaloneFiles } from "../src/exporter/compiler.js";
 import { generateProjectTypes, runProjectTypeCheck } from "../src/lib/typegen.js";
+import { evaluateDeterministicAssertions, parseEvalDatasetFile } from "../src/commands/ai.js";
 
 describe("Unified AI Service (ctx.services.ai & ctx.step) typegen and export parity", () => {
   it("detects ctx.services.ai inside shared lib/ modules and emits standalone src/lib/ai.ts", () => {
@@ -68,9 +69,12 @@ export default async function (ctx) {
     assert.ok(aiLib, "Expected src/lib/ai.ts to be emitted");
     assert.ok(aiLib.content.includes("export function createAiService"));
     assert.ok(aiLib.content.includes("applyCosineFadePcm16"));
+    assert.ok(aiLib.content.includes("async transcribe(input: any)"));
+    assert.ok(aiLib.content.includes("thoughtSignature"));
     assert.ok(indexTs!.content.includes("ai: createAiService(assets)"));
     assert.ok(contextTs!.content.includes("step<T = any>"));
     assert.ok(envExample!.content.includes("GEMINI_API_KEY="));
+    assert.ok(envExample!.content.includes("GROQ_API_KEY="));
     assert.ok(envExample!.content.includes("DASHSCOPE_API_KEY="));
   });
 
@@ -101,7 +105,34 @@ export default async function (ctx: BackantContext) {
   });
   const titleUpper: string = res.object.topic.toUpperCase();
   const total: number = res.object.count + res.usage.costUsd;
-  return { titleUpper, total };
+  const stt = await ctx.services.ai.transcribe({
+    model: ["groq/whisper-large-v3-turbo", "openai/gpt-4o-mini-transcribe"],
+    audio: { assetId: "asset-voice-1" },
+    language: "tr",
+    prompt: "Humerus, nervus axillaris",
+    timestamps: true,
+  });
+  const toolTurn = await ctx.services.ai.generateText({
+    model: "gemini/gemini-2.5-flash",
+    messages: [
+      { role: "user", content: stt.text },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "c1",
+            toolName: "lookup",
+            args: { q: "axillaris" },
+            thoughtSignature: "sig_abc",
+          },
+        ],
+      },
+      { role: "tool", toolCallId: "c1", name: "lookup", content: "C5-C6" },
+    ],
+  });
+  const sig: string | undefined = toolTurn.toolCalls[0]?.thoughtSignature;
+  return { titleUpper, total, transcriptDur: stt.durationSec, sig };
 }
 `,
         "utf8"
@@ -112,6 +143,48 @@ export default async function (ctx: BackantContext) {
       assert.deepEqual(diagnostics, []);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses JSONL evaluation datasets and scores deterministic assertions for backant ai eval", () => {
+    const tmpFile = path.join(os.tmpdir(), `backant-eval-${Date.now()}.jsonl`);
+    try {
+      fs.writeFileSync(
+        tmpFile,
+        [
+          "# Anatomy regression cases",
+          JSON.stringify({
+            id: "humerus-1",
+            prompt: "Surgical neck fracture nerve risk?",
+            expect: {
+              contains: ["axillary"],
+              notContains: ["sciatic"],
+              equals: { nerve: "axillary", roots: ["C5", "C6"] },
+            },
+          }),
+        ].join("\n"),
+        "utf8"
+      );
+
+      const cases = parseEvalDatasetFile(tmpFile);
+      assert.equal(cases.length, 1);
+      assert.equal(cases[0]?.id, "humerus-1");
+
+      const passErrs = evaluateDeterministicAssertions(
+        cases[0]?.expect,
+        "The axillary nerve is at risk.",
+        { nerve: "axillary", roots: ["C5", "C6"] }
+      );
+      assert.deepEqual(passErrs, []);
+
+      const failErrs = evaluateDeterministicAssertions(
+        cases[0]?.expect,
+        "The sciatic nerve is damaged.",
+        { nerve: "radial", roots: ["C5"] }
+      );
+      assert.equal(failErrs.length, 4);
+    } finally {
+      fs.rmSync(tmpFile, { force: true });
     }
   });
 });
