@@ -4,6 +4,13 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.28] - 2026-12-21
+
+### Added
+- **Unified AI Transcription (`ctx.services.ai.transcribe`), Multi-Turn `thoughtSignature` Fidelity & Dataset Evaluation (`backant ai eval`)**:
+  - Added `backant ai eval --dataset <file.jsonl|file.json> --models <m1,m2,...>` (and `backant_ai_eval` in `backant mcp`) for dataset-driven regression testing with JSON Schema validation, deterministic assertions (`contains`, `notContains`, `regex`, `equals`), optional LLM-as-judge rubric scoring, latency/cost summaries, and `--min-pass-rate` CI gating.
+  - Updated `backant types` (`.bestudio/backant.d.ts`) and `backant export` (`src/lib/ai.ts`) with `ctx.services.ai.transcribe(...)` (`groq/*`, `openai/*`, `gemini/*` fallback, R2 `{ assetId }` & base64 inputs, domain vocabulary `prompt`, `timestamps`) and multi-turn `toolCallId` + Gemini thinking `thoughtSignature` preservation.
+
 ## [0.7.27] - 2026-12-21
 
 ### Added
