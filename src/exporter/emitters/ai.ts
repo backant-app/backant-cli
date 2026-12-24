@@ -1,7 +1,8 @@
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
+import { POLLY_LIB_SOURCE } from "./ai-polly.js";
 
 /**
- * Emits `src/lib/ai.ts` when a project uses `ctx.services.ai.*`.
+ * Emits `src/lib/ai.ts` and `src/lib/polly.ts` when a project uses `ctx.services.ai.*`.
  * Pure Node 20 + Web Fetch + S3/R2 Storage adapter with zero proprietary dependencies.
  */
 export function emitAiService(arch: ExportArchitecture): GeneratedFile[] {
@@ -10,9 +11,11 @@ export function emitAiService(arch: ExportArchitecture): GeneratedFile[] {
   }
 
   return [
+    { path: "src/lib/polly.ts", content: POLLY_LIB_SOURCE },
     {
       path: "src/lib/ai.ts",
       content: `import crypto from "node:crypto";
+import { synthesizePolly } from "./polly.js";
 
 export interface AIUsage {
   provider: string;
@@ -49,6 +52,12 @@ const PRICING: Record<string, PricingSpec> = {
   "gpt-4o-mini": { inUsd: 0.15, cachedUsd: 0.075, outUsd: 0.60 },
   "gpt-4o-mini-tts": { inUsd: 0.60, cachedUsd: 0.30, outUsd: 12.0, ttsCharUsd: 15.0 },
   "tts-1": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 15.0 },
+  "polly/standard": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 4.0 },
+  "polly/neural": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 16.0 },
+  "polly/generative": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 30.0 },
+  "polly/long-form": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 100.0 },
+  "eleven_flash_v2_5": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 100.0 },
+  "eleven_multilingual_v2": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 200.0 },
   "whisper-1": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsSecUsd: 0.006 / 60 },
   "gpt-4o-mini-transcribe": { inUsd: 1.25, cachedUsd: 1.25, outUsd: 5.0, ttsSecUsd: 0.003 / 60 },
   "gpt-4o-transcribe": { inUsd: 2.50, cachedUsd: 2.50, outUsd: 10.0, ttsSecUsd: 0.006 / 60 },
@@ -88,7 +97,7 @@ function parseTarget(spec: string): { provider: string; model: string; canonical
   const prefix = trimmed.slice(0, idx).toLowerCase();
   const rest = trimmed.slice(idx + 1);
   const aliases: Record<string, string> = { google: "gemini", dashscope: "qwen", claude: "anthropic" };
-  const known = new Set(["gemini", "openai", "anthropic", "groq", "qwen", "deepseek", "openrouter", "elevenlabs"]);
+  const known = new Set(["gemini", "openai", "anthropic", "groq", "qwen", "deepseek", "openrouter", "elevenlabs", "polly"]);
   const provider = known.has(prefix) ? prefix : aliases[prefix] || "openrouter";
   const model = known.has(prefix) || aliases[prefix] ? rest : trimmed;
   return { provider, model, canonicalId: \`\${provider}/\${model}\` };
@@ -105,6 +114,7 @@ function resolveCred(provider: string): { apiKey: string; baseURL: string } {
     openrouter: { keys: ["OPENROUTER_API_KEY"], base: "https://openrouter.ai/api/v1", baseKey: "OPENROUTER_BASE_URL" },
     elevenlabs: { keys: ["ELEVENLABS_API_KEY"], base: "https://api.elevenlabs.io/v1", baseKey: "ELEVENLABS_BASE_URL" },
   };
+  if (provider === "polly") throw new Error("Amazon Polly (polly/*) only supports ai.speech");
   const cfg = envMap[provider] || envMap.openai;
   const apiKey = cfg.keys.map((k) => process.env[k]?.trim()).find(Boolean) || "";
   if (!apiKey) {
@@ -124,7 +134,7 @@ function computeCostUsd(
   audioSec = 0
 ): number {
   const bare = canonicalId.split("/").pop()?.toLowerCase() || "";
-  let spec = PRICING[bare];
+  let spec = PRICING[canonicalId.toLowerCase()] || PRICING[bare];
   if (!spec) {
     const key = Object.keys(PRICING).find((k) => bare.startsWith(k) || bare.includes(k));
     spec = key ? PRICING[key] : { inUsd: 0.5, cachedUsd: 0.125, outUsd: 2.0 };
@@ -217,6 +227,13 @@ function applyCosineFadePcm16(pcm: Buffer, fadeMs = 20, sr = 24000): Buffer {
     out.writeInt16LE(Math.round(out.readInt16LE(endOff) * g), endOff);
   }
   return out;
+}
+
+/** Voices of other providers, which a fallback chain can carry over to ElevenLabs or Amazon Polly. */
+const GEMINI_AND_OPENAI_VOICES = new Set(["alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse", "zephyr", "puck", "charon", "kore", "fenrir", "leda", "orus", "aoede", "callirrhoe", "autonoe", "enceladus", "iapetus", "umbriel", "algieba", "despina", "erinome", "algenib", "rasalgethi", "laomedeia", "achernar", "alnilam", "schedar", "gacrux", "pulcherrima", "achird", "zubenelgenubi", "vindemiatrix", "sadachbia", "sadaltager", "sulafat"]);
+
+function isElevenLabsVoiceId(voice: string): boolean {
+  return /^[a-zA-Z0-9]{16,}$/.test(voice);
 }
 
 function wrapWavPcm16(pcm: Buffer, sr = 24000): Buffer {
@@ -654,7 +671,7 @@ export function createAiService(
       for (let i = 0; i < targets.length; i++) {
         try {
           const target = targets[i];
-          const { apiKey, baseURL } = resolveCred(target.provider);
+          const { apiKey, baseURL } = target.provider === "polly" ? { apiKey: "", baseURL: "" } : resolveCred(target.provider);
           const parts: Buffer[] = [];
           const sectionTimings: Array<{ id: string; startSec: number; endSec: number; durationSec: number; characters: number }> = [];
           let samples = 0;
@@ -679,6 +696,28 @@ export function createAiService(
               const d = (await r.json()) as any;
               const b64 = d?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || "";
               pcm = Buffer.from(b64, "base64");
+            } else if (target.provider === "polly") {
+              const voice = String(input.voice || "").trim();
+              pcm = await synthesizePolly({
+                engine: target.model,
+                text: sec.text,
+                voice,
+                isForeignVoice: GEMINI_AND_OPENAI_VOICES.has(voice.toLowerCase()) || isElevenLabsVoiceId(voice),
+                language: input.language,
+                speed: input.speed,
+                signal: input.signal,
+              });
+            } else if (target.provider === "elevenlabs") {
+              const voice = String(input.voice || "").trim();
+              const voiceId = isElevenLabsVoiceId(voice) ? voice : "21m00Tcm4TlvDq8ikWAM";
+              const r = await fetch(\`\${baseURL}/text-to-speech/\${encodeURIComponent(voiceId)}?output_format=pcm_24000\`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "xi-api-key": apiKey },
+                body: JSON.stringify({ text: sec.text, model_id: target.model }),
+                signal: input.signal,
+              });
+              if (!r.ok) throw new Error(\`ElevenLabs TTS error (\${r.status})\`);
+              pcm = Buffer.from(await r.arrayBuffer());
             } else {
               const r = await fetch(\`\${baseURL}/audio/speech\`, {
                 method: "POST",

@@ -4,6 +4,15 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `backant export` supports Amazon Polly speech (`polly/standard`, `polly/neural`, `polly/generative`, `polly/long-form`) through a standalone `src/lib/polly.ts`.
+- The `backant` agent skill documents Polly models, voices, and the `POLLY_*` secrets.
+
+### Fixed
+- Exported projects now call the ElevenLabs API for `elevenlabs/*` speech instead of sending an OpenAI-shaped request that always failed.
+
 ## [0.7.30] - 2026-12-24
 
 ### Added

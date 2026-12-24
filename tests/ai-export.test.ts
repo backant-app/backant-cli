@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
 import { analyzeSnapshot, selectArchitecture } from "../src/exporter/analyzer.js";
 import { compileStandaloneFiles } from "../src/exporter/compiler.js";
 import { generateProjectTypes, runProjectTypeCheck } from "../src/lib/typegen.js";
+import { emitAiService } from "../src/exporter/emitters/ai.js";
 import { evaluateDeterministicAssertions, parseEvalDatasetFile } from "../src/commands/ai.js";
 
 describe("Unified AI Service (ctx.services.ai & ctx.step) typegen and export parity", () => {
@@ -76,6 +79,55 @@ export default async function (ctx) {
     assert.ok(envExample!.content.includes("GEMINI_API_KEY="));
     assert.ok(envExample!.content.includes("GROQ_API_KEY="));
     assert.ok(envExample!.content.includes("DASHSCOPE_API_KEY="));
+  });
+
+  it("exports working Amazon Polly and ElevenLabs speech", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-ai-speech-"));
+    const savedFetch = globalThis.fetch;
+    const savedEnv = { ...process.env };
+    try {
+      fs.writeFileSync(path.join(tmpDir, "package.json"), '{"type":"module"}');
+      for (const file of emitAiService({ services: ["ai"] } as any)) {
+        const { outputText, diagnostics } = ts.transpileModule(file.content, {
+          reportDiagnostics: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        });
+        assert.deepEqual(diagnostics, [], file.path);
+        fs.writeFileSync(path.join(tmpDir, path.basename(file.path).replace(/\.ts$/, ".js")), outputText);
+      }
+      const { createAiService } = await import(pathToFileURL(path.join(tmpDir, "ai.js")).href);
+      const requests: Array<{ url: string; headers: any; body: any }> = [];
+      globalThis.fetch = (async (url: any, init: any) => {
+        requests.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+        return new Response(new Uint8Array(32000));
+      }) as any;
+      Object.assign(process.env, {
+        POLLY_ACCESS_KEY_ID: "AKIDEXAMPLE",
+        POLLY_SECRET_ACCESS_KEY: "secret",
+        ELEVENLABS_API_KEY: "xi-key",
+      });
+      delete process.env.POLLY_REGION;
+      const ai = createAiService({ create: async () => ({ id: "asset-1" }) });
+
+      const text = "Bu bir deneme cümlesidir. ".repeat(150).trim();
+      const polly = await ai.speech({ model: "polly/neural", voice: "Burcu", text });
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0]!.url, "https://polly.eu-central-1.amazonaws.com/v1/speech");
+      assert.match(requests[0]!.headers.Authorization, /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\//);
+      assert.ok(requests.every((r) => r.body.Text.length <= 3000 && r.body.VoiceId === "Burcu"));
+      assert.equal(requests.map((r) => r.body.Text).join(" "), text);
+      assert.equal(polly.durationSec, 2.08);
+      assert.ok(Math.abs(polly.usage.costUsd - (text.length / 1e6) * 16) < 1e-9);
+
+      requests.length = 0;
+      await ai.speech({ model: ["elevenlabs/eleven_flash_v2_5"], voice: "Kore", text: "Merhaba" });
+      assert.match(requests[0]!.url, /^https:\/\/api\.elevenlabs\.io\/v1\/text-to-speech\/21m00Tcm4TlvDq8ikWAM\?output_format=pcm_24000$/);
+      assert.equal(requests[0]!.headers["xi-api-key"], "xi-key");
+    } finally {
+      globalThis.fetch = savedFetch;
+      process.env = savedEnv;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("generates .bestudio/backant.d.ts with InferJsonSchema typing for generateObject and ctx.step", () => {
