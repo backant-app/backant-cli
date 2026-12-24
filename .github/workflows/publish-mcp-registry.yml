@@ -2,6 +2,10 @@ name: Publish to Official MCP Registry
 
 on:
   workflow_dispatch:
+  # Push mcp-v<version> to publish the entry again without a new npm release.
+  push:
+    tags:
+      - "mcp-v*"
 
 permissions:
   contents: read

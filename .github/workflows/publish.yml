@@ -47,14 +47,21 @@ jobs:
       - name: Publish to Official MCP Registry (OIDC)
         run: |
           export VER="$(node -p 'require("./package.json").version')"
-          for i in $(seq 1 36); do
+          # npm can take more than four minutes to serve a version it has accepted.
+          LIVE=0
+          for i in $(seq 1 90); do
             if curl -sf "https://registry.npmjs.org/backant-cli/${VER}" | grep -q "io.github.backant-app/backant-cli"; then
               echo "npm version ${VER} with mcpName is live"
+              LIVE=1
               break
             fi
-            echo "Waiting for npm propagation (${i}/36)..."
-            sleep 5
+            echo "Waiting for npm propagation (${i}/90)..."
+            sleep 10
           done
+          if [ "$LIVE" != "1" ]; then
+            echo "::error::npm does not serve ${VER} yet. Once it does, push tag mcp-v${VER} to publish the MCP Registry entry."
+            exit 1
+          fi
           node -e '
             const fs = require("fs");
             const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
