@@ -184,7 +184,7 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant export [--out <dir>]` | Deterministically compile & self-verify a standalone Express + TypeScript + MongoDB + Zod backend (zero Backant runtime deps) |
 | `backant inspect` / `backant data` | Inspect live model schemas, query records, clone/sync models & assets across envs with PII anonymization (`backant data clone` / `sync`), and export NDJSON (`backant data export`) |
 | `backant ai` | Compare recorded AI spans across models (`backant ai compare`) and run JSONL/JSON dataset regression & LLM-as-judge evaluations (`backant ai eval`) |
-| `backant flows` | Manage & inspect durable Flow runs (`list`, `run --fork-run`, `runs get/replay/select-attempt/resume/cancel`, `eval-export`) and `operatorUrl` handoffs |
+| `backant flows` | Manage & inspect durable Flow runs (`list`, `run` with `--continue` to keep finished steps or `--fresh` to start over, `run --fork-run`, `runs get/replay/select-attempt/resume/cancel`, `eval-export`) and `operatorUrl` handoffs |
 | `backant mcp` | Run the built-in stdio MCP server (`backant_overview`, `backant_validate`, `backant_snapshot`, `backant_inspect_project`, `backant_skill_read`, `backant_inspect_models`, `backant_data_query`, `backant_logs_list`, `backant_logs_get`, `backant_logs_ai`, `backant_ai_compare`, `backant_ai_eval`, `backant_call_endpoint`, `backant_flow_*`) |
 | `backant logs` | Stream and filter action/flow/AI execution logs (`backant logs list`, `get`, `ai`) and trace IDs |
 | `backant auth` | Configure application auth templates, BYOP email, and organizations |

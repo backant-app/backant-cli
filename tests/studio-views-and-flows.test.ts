@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +11,7 @@ import {
 } from "../src/utils/view-scanner.js";
 import { writeViewsFromSnapshot } from "../src/utils/snapshot-writer.js";
 import { MCP_TOOLS } from "../src/commands/mcp.js";
+import { replayFlowRunForCli, triggerOrForkFlowForCli } from "../src/commands/flows.js";
 
 test("scanStudioViews compiles .tsx and .html views into lean (<8 KB) importmap + strict-CSP bundles and restores original source on pull", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-views-test-"));
@@ -87,4 +90,148 @@ test("MCP_TOOLS exposes full durable Flow Workbench inspection, surgical replay,
     assert.ok(names.has(expected as any), `Missing MCP tool ${expected}`);
   }
   assert.ok(typeof scanStudioViews === "function");
+});
+
+async function withFlowApi(
+  handlers: { plan: any; planStatus?: number; replay?: { status: number; body: any } },
+  run: (ctx: { target: any; calls: Array<{ path: string; body: any }> }) => Promise<void>
+) {
+  const calls: Array<{ path: string; body: any }> = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const { pathname } = new URL(req.url || "/", "http://127.0.0.1");
+      const body = raw ? JSON.parse(raw) : undefined;
+      res.setHeader("Content-Type", "application/json");
+      if (pathname.startsWith("/flows/")) calls.push({ path: pathname, body });
+      if (pathname.endsWith("/reuse-plan")) {
+        res.statusCode = handlers.planStatus ?? 200;
+        res.end(
+          JSON.stringify(
+            res.statusCode === 200
+              ? { success: true, data: handlers.plan }
+              : { success: false, error: "Not found" }
+          )
+        );
+      } else if (pathname.endsWith("/replay") && handlers.replay) {
+        res.statusCode = handlers.replay.status;
+        res.end(JSON.stringify(handlers.replay.body));
+      } else {
+        res.end(JSON.stringify({ success: true, data: { executionId: "run_new", status: "queued" } }));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    await run({
+      calls,
+      target: {
+        url: `http://127.0.0.1:${port}`,
+        token: "test-token",
+        server: "server-test-1",
+        env: "dev",
+        json: true,
+      },
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const reusablePlan = {
+  available: true,
+  action: "continue",
+  worthReusing: true,
+  upToDate: false,
+  sourceRunId: "run_old",
+  sourceStatus: "completed",
+  startNodes: [{ nodeId: "review", reason: "step_changed" }],
+  keptNodeIds: ["draft", "images"],
+  keptCostUsd: 0.21,
+  keptDurationMs: 64000,
+};
+
+test("flows run in dev does not start over while finished steps can be kept", async () => {
+  await withFlowApi({ plan: reusablePlan }, async ({ target, calls }) => {
+    const out = await triggerOrForkFlowForCli("lesson", { ...target, inputPayload: { n: 1 } });
+    assert.equal(out.started, false);
+    assert.equal(out.status, "reuse_available");
+    assert.equal(out.sourceRunId, "run_old");
+    assert.match(out.next.continue, /--continue$/);
+    assert.deepEqual(calls.map((c) => c.path), ["/flows/lesson/reuse-plan"]);
+    assert.deepEqual(calls[0]?.body, { trigger: { n: 1 } });
+  });
+});
+
+test("flows run --continue forks the matching run and --fresh skips the lookup", async () => {
+  await withFlowApi({ plan: reusablePlan }, async ({ target, calls }) => {
+    const out = await triggerOrForkFlowForCli("lesson", {
+      ...target, inputPayload: { n: 1 }, continue: true,
+    });
+    assert.equal(out.executionId, "run_new");
+    assert.equal(calls[1]?.path, "/flows/lesson/fork-run");
+    assert.deepEqual(calls[1]?.body, { sourceRunId: "run_old", auto: true, trigger: { n: 1 } });
+
+    calls.length = 0;
+    await triggerOrForkFlowForCli("lesson", { ...target, inputPayload: { n: 1 }, fresh: true });
+    assert.deepEqual(calls.map((c) => c.path), ["/flows/lesson/execute"]);
+  });
+});
+
+test("flows run --continue never turns into a full run", async () => {
+  await withFlowApi({ plan: { available: false } }, async ({ target, calls }) => {
+    await assert.rejects(
+      triggerOrForkFlowForCli("lesson", { ...target, continue: true }),
+      /nothing was started/
+    );
+    assert.equal(calls.length, 1);
+  });
+  const done = { ...reusablePlan, action: "open", upToDate: true, startNodes: [] };
+  await withFlowApi({ plan: done }, async ({ target, calls }) => {
+    const out = await triggerOrForkFlowForCli("lesson", { ...target, continue: true });
+    assert.equal(out.status, "result_available");
+    assert.equal(calls.length, 1);
+  });
+});
+
+test("flows run starts normally on cheap steps, on an older backend and outside dev", async () => {
+  const paths = (calls: Array<{ path: string }>) => calls.map((c) => c.path);
+  await withFlowApi({ plan: { ...reusablePlan, worthReusing: false } }, async ({ target, calls }) => {
+    await triggerOrForkFlowForCli("lesson", target);
+    assert.deepEqual(paths(calls), ["/flows/lesson/reuse-plan", "/flows/lesson/execute"]);
+  });
+  await withFlowApi({ plan: null, planStatus: 404 }, async ({ target, calls }) => {
+    await triggerOrForkFlowForCli("lesson", target);
+    assert.deepEqual(paths(calls), ["/flows/lesson/reuse-plan", "/flows/lesson/execute"]);
+  });
+  await withFlowApi({ plan: reusablePlan }, async ({ target, calls }) => {
+    await triggerOrForkFlowForCli("lesson", { ...target, env: "prod" });
+    assert.deepEqual(paths(calls), ["/flows/lesson/execute"]);
+  });
+});
+
+test("flows run --fork-run picks the steps itself unless --from-node is given", async () => {
+  await withFlowApi({ plan: null }, async ({ target, calls }) => {
+    await triggerOrForkFlowForCli("lesson", { ...target, forkRun: "run_x" });
+    await triggerOrForkFlowForCli("lesson", { ...target, forkRun: "run_x", fromNode: "review" });
+    assert.deepEqual(calls.map((c) => c.body), [
+      { sourceRunId: "run_x", auto: true },
+      { sourceRunId: "run_x", fromNodeId: "review" },
+    ]);
+  });
+});
+
+test("flows runs replay explains a changed flow and replays the old graph only when asked", async () => {
+  const replay = {
+    status: 409,
+    body: { success: false, code: "FLOW_STRUCTURE_CHANGED", error: "fork this run instead" },
+  };
+  await withFlowApi({ plan: null, replay }, async ({ target, calls }) => {
+    await assert.rejects(replayFlowRunForCli("run_x", target), /fork this run instead/);
+    assert.equal(calls[0]?.body.allowOutdatedGraph, undefined);
+    await assert.rejects(replayFlowRunForCli("run_x", { ...target, oldGraph: true }));
+    assert.equal(calls[1]?.body.allowOutdatedGraph, true);
+  });
 });

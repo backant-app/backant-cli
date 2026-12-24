@@ -178,6 +178,72 @@ export async function streamFlowRunUntilSettled(params: {
   return lastSnapshot;
 }
 
+interface FlowReusePlan {
+  available: boolean;
+  action?: "open" | "continue";
+  worthReusing?: boolean;
+  upToDate?: boolean;
+  sourceRunId?: string;
+  sourceStatus?: string;
+  startNodes?: Array<{ nodeId: string; reason: string }>;
+  keptNodeIds?: string[];
+  keptCostUsd?: number;
+  keptDurationMs?: number;
+}
+
+/** Which finished steps of an earlier run with the same input are still valid. Starts nothing. */
+async function fetchReusePlan(
+  ctx: Awaited<ReturnType<typeof withServer>>,
+  flowId: string,
+  trigger: unknown,
+  required: boolean
+): Promise<FlowReusePlan | null> {
+  try {
+    const qs = `serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}`;
+    const res = await request<any>(
+      ctx,
+      `/flows/${encodeURIComponent(flowId)}/reuse-plan?${qs}`,
+      { method: "POST", headers: { "x-user-id": "cli" }, body: JSON.stringify({ trigger }) }
+    );
+    const plan = (res.data ?? null) as FlowReusePlan | null;
+    return plan?.available ? plan : null;
+  } catch (error) {
+    // An explicit --continue must never turn into a full, paid run
+    if (required) throw error;
+    return null;
+  }
+}
+
+function describeReuse(flowId: string, plan: FlowReusePlan) {
+  const isOpen = plan.action === "open";
+  const saved = [
+    ...(plan.keptCostUsd ? [`$${plan.keptCostUsd.toFixed(4)}`] : []),
+    ...(plan.keptDurationMs ? [`${Math.round(plan.keptDurationMs / 1000)}s`] : []),
+  ].join(" and ");
+  const message = isOpen
+    ? plan.upToDate
+      ? `Run ${plan.sourceRunId} already completed with this input on the current flow. Nothing was started.`
+      : `Run ${plan.sourceRunId} with this input is waiting for approval on the current flow. Nothing was started.`
+    : `${plan.keptNodeIds?.length ?? 0} finished step(s) of run ${plan.sourceRunId} are still valid for this input. Nothing was started.`;
+  return {
+    started: false as const,
+    status: isOpen ? "result_available" : "reuse_available",
+    message: saved ? `${message} Starting over would spend about ${saved} again.` : message,
+    sourceRunId: plan.sourceRunId,
+    sourceStatus: plan.sourceStatus,
+    startNodes: plan.startNodes ?? [],
+    keptNodeIds: plan.keptNodeIds ?? [],
+    keptCostUsd: plan.keptCostUsd ?? 0,
+    keptDurationMs: plan.keptDurationMs ?? 0,
+    next: {
+      ...(isOpen
+        ? { inspect: `backant flows runs get ${plan.sourceRunId}` }
+        : { continue: `backant flows run ${flowId} <same --input> --continue` }),
+      startOver: `backant flows run ${flowId} <same --input> --fresh`,
+    },
+  };
+}
+
 export async function triggerOrForkFlowForCli(
   flowId: string,
   options: Options & {
@@ -185,6 +251,10 @@ export async function triggerOrForkFlowForCli(
     inputPayload?: unknown;
     forkRun?: string;
     fromNode?: string;
+    /** Keep the still-valid steps of an earlier run with the same input */
+    continue?: boolean;
+    /** Start from the first step even if finished steps could be kept */
+    fresh?: boolean;
     wait?: boolean;
     open?: boolean;
     resolveAssets?: boolean;
@@ -199,11 +269,40 @@ export async function triggerOrForkFlowForCli(
         ? parseJsonOrFileArg(options.input)
         : {};
 
-  let triggered: any;
-  if (options.forkRun) {
-    if (!options.fromNode?.trim()) {
-      throw new Error("--from-node <nodeId> is required when using --fork-run.");
+  if (options.continue && options.fresh) {
+    throw new Error("Use either --continue or --fresh, not both.");
+  }
+  if (options.forkRun && (options.continue || options.fresh)) {
+    throw new Error("--fork-run already names the run to keep steps from; drop --continue / --fresh.");
+  }
+  if (options.fromNode?.trim() && !options.forkRun) {
+    throw new Error("--from-node needs --fork-run <runId>.");
+  }
+
+  let forkRunId = options.forkRun?.trim();
+  // Outside dev a plain run always starts: scheduled scripts rely on it
+  if (!forkRunId && !options.fresh && (options.continue || ctx.env === "dev")) {
+    const plan = await fetchReusePlan(
+      ctx,
+      flowId.trim(),
+      triggerPayload,
+      options.continue === true
+    );
+    if (options.continue) {
+      if (!plan) {
+        throw new Error(
+          "No earlier run with this input has finished steps that are still valid, so nothing was started. Use --fresh to start from the first step."
+        );
+      }
+      if (plan.action === "open") return describeReuse(flowId.trim(), plan);
+      forkRunId = plan.sourceRunId;
+    } else if (plan?.worthReusing) {
+      return describeReuse(flowId.trim(), plan);
     }
+  }
+
+  let triggered: any;
+  if (forkRunId) {
     const forkRes = await request<any>(
       ctx,
       `/flows/${encodeURIComponent(flowId.trim())}/fork-run?${qs}`,
@@ -213,8 +312,10 @@ export async function triggerOrForkFlowForCli(
           "x-user-id": "cli",
         },
         body: JSON.stringify({
-          sourceRunId: options.forkRun.trim(),
-          fromNodeId: options.fromNode.trim(),
+          sourceRunId: forkRunId,
+          ...(options.fromNode?.trim()
+            ? { fromNodeId: options.fromNode.trim() }
+            : { auto: true }),
           ...(options.input || options.inputPayload !== undefined
             ? { trigger: triggerPayload }
             : {}),
@@ -291,6 +392,8 @@ export async function replayFlowRunForCli(
     temperature?: string;
     thinking?: string;
     pauseAfter?: boolean;
+    /** Replay the graph the run was recorded on even though the flow changed since */
+    oldGraph?: boolean;
     wait?: boolean;
   }
 ): Promise<any> {
@@ -324,6 +427,7 @@ export async function replayFlowRunForCli(
         ...(Object.keys(aiOverrides).length > 0 ? { aiOverrides } : {}),
         allowCompleted: true,
         ...(options.pauseAfter ? { pauseAfter: true } : {}),
+        ...(options.oldGraph ? { allowOutdatedGraph: true } : {}),
       }),
     }
   );
@@ -460,14 +564,28 @@ export function flowsCommand(): Command {
       .command("run <flowId>")
       .description("Trigger a durable flow (or fork from an earlier run) and print Studio/Operator Workbench URLs")
       .option("-i, --input <jsonOrFile>", "Trigger input JSON string or @path/to/input.json")
-      .option("--fork-run <sourceRunId>", "Clone completed upstream steps from an existing runId")
-      .option("--from-node <nodeId>", "Start execution from this nodeId when using --fork-run")
+      .option("--continue", "Keep the still-valid steps of an earlier run with the same input and run only the rest")
+      .option("--fresh", "Start from the first step even if finished steps could be kept")
+      .option("--fork-run <sourceRunId>", "Keep the finished steps of this run (every step that must run again is picked automatically)")
+      .option("--from-node <nodeId>", "With --fork-run: re-run from this nodeId instead of the automatic choice")
       .option("--wait", "Stream live SSE events until completion (wakes up automatically after Human approval)")
       .option("--open", "Open the Studio Canvas URL in the default browser")
   ).action(async (flowId: string, opts) => {
     const out = await triggerOrForkFlowForCli(flowId, opts);
+    // A run that was asked for but not started must not look like success to scripts
+    if (out.started === false && !opts.continue) process.exitCode = 3;
     if (opts.json) {
       console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (out.started === false) {
+      console.log(`• ${out.message}`);
+      if (out.next.continue) {
+        console.log(`  Keep them and continue: ${out.next.continue}`);
+      } else {
+        console.log(`  See that run:           ${out.next.inspect}`);
+      }
+      console.log(`  Start over:             ${out.next.startOver}`);
       return;
     }
     console.log(`✔ Flow Run: ${out.executionId || out.runId}  [${out.status}]`);
@@ -547,6 +665,7 @@ export function flowsCommand(): Command {
       .option("--temperature <num>", "Override sampling temperature")
       .option("--thinking <level>", "Override thinking level (none, low, medium, high)")
       .option("--pause-after", "Pause right after the replayed node completes")
+      .option("--old-graph", "Replay the run's original graph even though the flow's steps changed since")
       .option("--wait", "Wait via SSE until replay settles")
   ).action(async (runId: string, opts) => {
     const out = await replayFlowRunForCli(runId, opts);

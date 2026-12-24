@@ -412,7 +412,7 @@ export const MCP_TOOLS = [
   {
     name: "backant_flows_run",
     description:
-      "Trigger a Durable Flow (or fork from an existing run via forkRun + fromNode) and return runId, studioUrl, operatorUrl, and optional terminal output.",
+      "Trigger a Durable Flow and return runId, studioUrl, operatorUrl, and optional terminal output. In dev, if an earlier run with the same input still has valid finished steps, nothing starts and the result has started=false: call again with reuse='continue' to keep those steps and run only the rest (default choice), or reuse='fresh' only when the user wants to pay for every step again.",
     inputSchema: {
       type: "object",
       required: ["flowId"],
@@ -420,7 +420,12 @@ export const MCP_TOOLS = [
         flowId: { type: "string", description: "Flow ID or record ID." },
         input: { type: "object", description: "Trigger input payload." },
         forkRun: { type: "string", description: "Optional source runId to clone completed upstream steps from." },
-        fromNode: { type: "string", description: "Required nodeId to start execution from when forkRun is set." },
+        fromNode: { type: "string", description: "With forkRun: re-run from this nodeId. Omit it to re-run exactly the steps that changed or did not finish." },
+        reuse: {
+          type: "string",
+          enum: ["continue", "fresh"],
+          description: "continue: keep the still-valid steps of an earlier run with the same input. fresh: start from the first step.",
+        },
         wait: { type: "boolean", description: "Wait via SSE until the run settles or completes." },
         server: { type: "string" },
         env: { type: "string", enum: ["dev", "staging", "prod"] },
@@ -482,6 +487,7 @@ export const MCP_TOOLS = [
         aspectRatio: { type: "string" },
         imageSize: { type: "string" },
         pauseAfter: { type: "boolean" },
+        allowOutdatedGraph: { type: "boolean", description: "Replay the run's original graph although the flow's steps changed since. Prefer backant_flows_run with forkRun, which continues on the current flow." },
         wait: { type: "boolean" },
         server: { type: "string" },
         env: { type: "string", enum: ["dev", "staging", "prod"] },
@@ -887,6 +893,8 @@ export async function callMcpTool(
           inputPayload: args.input,
           forkRun: typeof args.forkRun === "string" ? args.forkRun : undefined,
           fromNode: typeof args.fromNode === "string" ? args.fromNode : undefined,
+          continue: args.reuse === "continue",
+          fresh: args.reuse === "fresh",
           wait: Boolean(args.wait),
           json: true,
           server: args.server,
@@ -946,6 +954,7 @@ export async function callMcpTool(
             typeof args.aspectRatio === "string" ? args.aspectRatio : undefined,
           size: typeof args.imageSize === "string" ? args.imageSize : undefined,
           pauseAfter: Boolean(args.pauseAfter),
+          oldGraph: Boolean(args.allowOutdatedGraph),
           wait: Boolean(args.wait),
           server: args.server,
           env: args.env,

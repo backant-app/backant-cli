@@ -4,6 +4,19 @@ All notable changes to `backant-cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.30] - 2026-12-24
+
+### Added
+- **Keep finished Flow steps while the rest changes**:
+  - `backant flows run --continue` keeps the still-valid steps of an earlier run with the same input and runs only what changed, failed, or follows. It never turns into a full run on its own.
+  - `backant flows run --fork-run <runId>` no longer needs `--from-node`; the steps that must run again are picked automatically.
+  - `backant_flows_run` (MCP) accepts `reuse: "continue" | "fresh"`.
+
+### Changed
+- In `dev`, `backant flows run` no longer silently repeats paid or slow steps that an earlier run with the same input already finished. It starts nothing, returns `started: false` with exit code `3`, and prints the commands to continue or to start over (`--fresh`). `staging` and `prod` runs start as before.
+- `backant flows runs replay` stops with `FLOW_STRUCTURE_CHANGED` when the flow's steps or connections changed after the run, instead of executing the old version. Pass `--old-graph` to replay the old version anyway.
+- Updated the `backant` agent skill with this workflow, live view previews, SHA-256 upload deduplication, and Flow `===` / `!==` conditions.
+
 ## [0.7.29] - 2026-12-21
 
 ### Added
