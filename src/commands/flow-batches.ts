@@ -86,11 +86,13 @@ export function flowBatchesCommand(): Command {
     c
       .option("--flow <flowId>", "Filter by flowId")
       .option("--limit <n>", "Max batches to return (default: 25)")
+      .option("--before <batchId>", "Show batches older than this one")
   ).action(async (opts) => {
     const batches: FlowBatch[] = await requestFlowBatches(opts, "", {
       query: {
         ...(opts.flow ? { flowId: opts.flow } : {}),
         ...(opts.limit ? { limit: opts.limit } : {}),
+        ...(opts.before ? { before: opts.before } : {}),
       },
     });
     print(opts, batches, () =>
