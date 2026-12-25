@@ -56,6 +56,33 @@ describe("backant export — deterministic, self-verifying standalone compiler",
     }
   });
 
+  it("refuses to export flow start rules and ctx.flows, which exported code would ignore", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-export-rules-"));
+    try {
+      const snapshot = generateSnapshot(initializeProject("ruled-api", tmpDir));
+      const flowDef: any = {
+        id: "ruled",
+        file: { entry: "flows/ruled/flow.json" },
+        flow: {
+          singleton: { key: "trigger.id" },
+          entry: "work",
+          nodes: {
+            work: {
+              id: "work",
+              type: "action",
+              nodeName: "work",
+              code: 'export default async function (ctx, input) { return ctx.flows.start("ruled"); }',
+            },
+          },
+        },
+      };
+      const codes = analyzeSnapshot({ ...snapshot, flows: [flowDef] }).blockers.map((b) => b.code);
+      assert.deepEqual(codes, ["FLOW_START_RULES_NOT_EXPORTABLE", "CTX_FLOWS_NOT_EXPORTABLE"]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("exports full applicationAuth (SaaS/RBAC/MFA/Org), LLM/Email/CSV/JSON services, and Live Query with behavioral parity", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-export-parity-"));
     try {

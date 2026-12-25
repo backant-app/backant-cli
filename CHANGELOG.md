@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `backant validate` checks the flow start rules `singleton`, `concurrency` and `queuedVersion` in `flow.json`.
+- Generated types and the `backant` agent skill cover `ctx.flows.start` and `ctx.flows.startMany`.
+
+### Changed
+- `backant export` stops with a clear message when a project uses `singleton`, `concurrency` or `ctx.flows`, which exported code does not support yet.
+
 ## [0.7.33] - 2026-12-25
 
 ### Fixed

@@ -347,6 +347,34 @@ export const timeoutMs = 20_000;
     assert.equal(mappingErrors("subset"), 0);
   });
 
+  it("checks the flow start rules", () => {
+    const root = makeProject();
+    const ruleErrors = (rules: Record<string, unknown>) => {
+      writeJson(path.join(root, "flows", "ruled", "flow.json"), {
+        name: "ruled",
+        ...rules,
+        entry: "start",
+        nodes: { start: { id: "start", type: "trigger", nodeName: "start" } },
+      });
+      return validateProject(root, { skipTypeScript: true }).errors.filter((e) =>
+        /singleton\.key|concurrency\.limit|queuedVersion/.test(e.message)
+      ).length;
+    };
+
+    assert.equal(
+      ruleErrors({
+        singleton: { key: "trigger.lessonId" },
+        concurrency: { limit: 2, single: 1 },
+        queuedVersion: "latest",
+      }),
+      0
+    );
+    assert.equal(
+      ruleErrors({ singleton: {}, concurrency: { limit: 0 }, queuedVersion: "newest" }),
+      3
+    );
+  });
+
   it("allows top-level const and TypeScript types in action.ts while rejecting runtime imports", () => {
     const root = makeProject();
 

@@ -2221,6 +2221,39 @@ function validateAcyclicFlowNodes(
   }
 }
 
+function validateFlowStartRules(
+  flow: Record<string, any>,
+  filePath: string,
+  ctx: ValidationContext
+): void {
+  const { singleton, concurrency, queuedVersion } = flow;
+  const isPlaceCount = (value: unknown) => Number.isInteger(value) && Number(value) >= 1;
+  if (
+    singleton !== undefined &&
+    (typeof singleton?.key !== "string" || singleton.key.trim() === "")
+  ) {
+    addError(
+      ctx,
+      filePath,
+      'singleton.key must be a non-empty expression, e.g. "trigger.orderId"'
+    );
+  }
+  if (
+    concurrency !== undefined &&
+    (!isPlaceCount(concurrency?.limit) ||
+      (concurrency.single !== undefined && !isPlaceCount(concurrency.single)))
+  ) {
+    addError(
+      ctx,
+      filePath,
+      "concurrency.limit and concurrency.single must be whole numbers of at least 1"
+    );
+  }
+  if (queuedVersion !== undefined && !["pinned", "latest"].includes(queuedVersion)) {
+    addError(ctx, filePath, 'queuedVersion must be "pinned" or "latest"');
+  }
+}
+
 function validateFlowGraph(
   nodes: Record<string, any>,
   contextLabel: string,
@@ -2650,6 +2683,7 @@ function validateFlows(
       continue;
     }
 
+    validateFlowStartRules(flowDef.flow, flowDef.filePath, ctx);
     validateFlowGraph(
       flowDef.flow.nodes,
       flowDef.filePath,

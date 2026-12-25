@@ -137,6 +137,16 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     allCodeEntries.push({ path: job.file.entry, code: job.code });
   }
   for (const flowDef of snapshot.flows || []) {
+    const startRules = ["singleton", "concurrency"].filter((rule) => flowDef.flow?.[rule]);
+    if (startRules.length > 0) {
+      blockers.push({
+        code: "FLOW_START_RULES_NOT_EXPORTABLE",
+        path: flowDef.file.entry,
+        message: `Exported code does not enforce ${startRules.join(" and ")} yet. Remove ${
+          startRules.length > 1 ? "them" : "it"
+        } from the flow before exporting.`,
+      });
+    }
     collectFlowNodeTypes(flowDef.flow?.nodes, flowNodeTypes);
     const flowCodes: string[] = [];
     collectFlowActionCodes(flowDef.flow?.nodes, flowCodes);
@@ -176,6 +186,13 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     extractSecretKeysFromCode(entry.code, secretKeys);
 
     if (/\bctx\.jobs\./.test(entry.code)) usesJobs = true;
+    if (/\bctx\.flows\./.test(entry.code)) {
+      blockers.push({
+        code: "CTX_FLOWS_NOT_EXPORTABLE",
+        path: entry.path,
+        message: "ctx.flows is not available in exported code yet.",
+      });
+    }
     if (/\bctx\.assets\./.test(entry.code)) usesAssets = true;
     if (/\bctx\.services\.pdf\.(render|export)\b/.test(entry.code)) usesPdf = true;
     if (/\bctx\.services\.pdf\.(parse|renderPage|merge|replacePages|deletePages|reorderPages)\b/.test(entry.code)) {

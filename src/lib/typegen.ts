@@ -402,6 +402,30 @@ interface BackantJobs {
   ): Promise<{ jobId: string; status?: string; result?: any; readonly id?: never; readonly jobRunId?: never }>;
 }
 
+interface BackantFlows {
+  /** Start a flow of this project. "started" is false when its singleton rule kept an earlier run. */
+  start(
+    flowId: string,
+    input?: Record<string, any>,
+    options?: { idempotencyKey?: string; ifQueued?: "keep" | "run-first" }
+  ): Promise<{
+    runId: string;
+    started: boolean;
+    status: string;
+    reason?: "duplicate" | "already_running" | "already_queued";
+  }>;
+  /** Start one run per item. "index" is the item's position in the list. */
+  startMany(
+    flowId: string,
+    items: Array<{ input?: Record<string, any>; idempotencyKey?: string }>
+  ): Promise<{
+    batchId: string;
+    started: Array<{ index: number; runId: string }>;
+    alreadyRunning: Array<{ index: number; runId: string }>;
+    alreadyQueued: Array<{ index: number; runId: string }>;
+  }>;
+}
+
 interface BackantRequestFile {
   fieldname: string;
   originalname: string;
@@ -594,6 +618,7 @@ interface BackantBaseContext {
   services: BackantServices;
   assets: BackantAssets;
   jobs: BackantJobs;
+  flows: BackantFlows;
   secrets: Record<string, string | undefined>;
   signal: AbortSignal;
   config: Record<string, any>;
