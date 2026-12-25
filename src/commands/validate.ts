@@ -2226,7 +2226,7 @@ function validateFlowStartRules(
   filePath: string,
   ctx: ValidationContext
 ): void {
-  const { singleton, concurrency, queuedVersion, onUncertainAiCall } = flow;
+  const { singleton, concurrency, queuedVersion, onUncertainAiCall, maxCostUsd } = flow;
   const isPlaceCount = (value: unknown) => Number.isInteger(value) && Number(value) >= 1;
   if (
     singleton !== undefined &&
@@ -2254,6 +2254,9 @@ function validateFlowStartRules(
   }
   if (onUncertainAiCall !== undefined && !["retry", "stop"].includes(onUncertainAiCall)) {
     addError(ctx, filePath, 'onUncertainAiCall must be "retry" or "stop"');
+  }
+  if (maxCostUsd !== undefined && !(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) {
+    addError(ctx, filePath, "maxCostUsd must be a number above 0, in US dollars");
   }
 }
 

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { request, withServer, type Options } from "./data-exploration.js";
-import { parseJsonOrFileArg, sharedFlowTargetOptions } from "./flows.js";
+import { parseJsonOrFileArg, parseUsd, sharedFlowTargetOptions } from "./flows.js";
 
 interface FlowBatch {
   batchId: string;
@@ -59,6 +59,8 @@ export function flowBatchesCommand(): Command {
       .option("--only <steps>", "Run only these steps, comma-separated")
       .option("--from <step>", "Run this step and everything after it")
       .option("--to <step>", "Run this step and everything before it")
+      .option("--continue", "Keep the still-valid steps of earlier runs with the same inputs")
+      .option("--max-cost <usd>", "Pause each run before its AI calls cost more than this")
   ).action(async (flowId: string, opts) => {
     const out = await requestFlowBatches(opts, "", {
       method: "POST",
@@ -68,6 +70,8 @@ export function flowBatchesCommand(): Command {
         only: steps(opts.only),
         from: opts.from,
         to: opts.to,
+        reuse: opts.continue ? "auto" : undefined,
+        maxCostUsd: parseUsd(opts.maxCost, "--max-cost"),
       },
     });
     print(opts, out, () => [

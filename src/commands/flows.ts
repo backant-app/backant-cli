@@ -6,6 +6,16 @@ import { addTargetOptions } from "../utils/connection.js";
 import { flowBatchesCommand } from "./flow-batches.js";
 import { request, withServer, type Options } from "./data-exploration.js";
 
+/** An amount in US dollars given on the command line. */
+export function parseUsd(value: string | undefined, option: string): number | undefined {
+  if (value === undefined) return undefined;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error(`${option} must be an amount in US dollars above 0, e.g. 3 or 0.5`);
+  }
+  return amount;
+}
+
 export function parseJsonOrFileArg(raw?: string): any {
   if (raw === undefined || raw === "") return undefined;
   const trimmed = raw.trim();
@@ -245,6 +255,55 @@ function describeReuse(flowId: string, plan: FlowReusePlan) {
   };
 }
 
+interface FlowPreview {
+  sourceRunId: string | null;
+  steps: Array<{
+    stepId: string;
+    action: "keep" | "run" | "run_if_needed" | "skip";
+    reason?: string;
+    costUsd: number | null;
+  }>;
+  keptCostUsd: number;
+  estimatedCostUsd: number;
+  estimatedMaxCostUsd: number;
+  unknownCostSteps: string[];
+  maxCostUsd: number | null;
+  warnings?: string[];
+}
+
+function printFlowPreview(preview: FlowPreview): void {
+  const actions = { keep: "keep", run: "run", run_if_needed: "maybe", skip: "skip" };
+  const reasons: Record<string, string> = {
+    earlier_step: "runs if an earlier step gives something new",
+    condition: "runs if a condition leads here",
+    kept_by_hand: "kept by hand",
+  };
+  const usd = (amount: number) => `$${amount.toFixed(4)}`;
+  console.log("• Nothing was started. This start would do:");
+  for (const step of preview.steps) {
+    const reason = step.reason && (reasons[step.reason] ?? step.reason.replace(/_/g, " "));
+    const cost = step.costUsd === null ? "cost unknown" : usd(step.costUsd);
+    console.log(
+      `  ${actions[step.action].padEnd(6)}${step.stepId}  ${[
+        ...(step.action === "skip" ? [] : [cost]),
+        ...(reason ? [reason] : []),
+      ].join(", ")}`
+    );
+  }
+  if (preview.sourceRunId) {
+    console.log(`  Kept from ${preview.sourceRunId}: ${usd(preview.keptCostUsd)}`);
+  }
+  const { estimatedCostUsd: least, estimatedMaxCostUsd: most } = preview;
+  console.log(
+    `  Estimated cost, from earlier runs: ${least === most ? usd(least) : `${usd(least)} to ${usd(most)}`}` +
+      (preview.unknownCostSteps.length > 0
+        ? `, plus ${preview.unknownCostSteps.join(", ")} (never finished before)`
+        : "")
+  );
+  if (preview.maxCostUsd !== null) console.log(`  Spending limit: $${preview.maxCostUsd}`);
+  for (const warning of preview.warnings ?? []) console.log(`  ⚠ ${warning}`);
+}
+
 export async function triggerOrForkFlowForCli(
   flowId: string,
   options: Options & {
@@ -260,6 +319,12 @@ export async function triggerOrForkFlowForCli(
     only?: string;
     from?: string;
     to?: string;
+    /** Keep these finished steps (comma-separated) although something changed */
+    keep?: string;
+    /** Pause before AI calls cost more than this many US dollars */
+    maxCost?: string;
+    /** Show what would be kept, run and spent; start nothing */
+    dryRun?: boolean;
     wait?: boolean;
     open?: boolean;
     resolveAssets?: boolean;
@@ -284,10 +349,14 @@ export async function triggerOrForkFlowForCli(
     throw new Error("--from-node needs --fork-run <runId>.");
   }
 
-  const only = options.only
-    ?.split(",")
-    .map((step) => step.trim())
-    .filter(Boolean);
+  const splitSteps = (steps?: string) =>
+    steps
+      ?.split(",")
+      .map((step) => step.trim())
+      .filter(Boolean);
+  const only = splitSteps(options.only);
+  const keep = splitSteps(options.keep);
+  const maxCostUsd = parseUsd(options.maxCost, "--max-cost");
   const from = options.from?.trim();
   const to = options.to?.trim();
   const picksSteps = Boolean(options.only !== undefined || from || to);
@@ -295,9 +364,40 @@ export async function triggerOrForkFlowForCli(
     throw new Error("--only, --from and --to start a new run; drop --continue / --fork-run.");
   }
 
+  if (keep && (options.fresh || picksSteps)) {
+    throw new Error("--keep takes steps from an earlier run; drop --fresh / --only / --from / --to.");
+  }
+  if (options.fromNode?.trim() && (keep || options.dryRun || maxCostUsd !== undefined)) {
+    throw new Error("--from-node cannot be combined with --keep, --max-cost or --dry-run.");
+  }
+
+  const startBody = (reuse?: string) =>
+    JSON.stringify({
+      trigger: triggerPayload,
+      ...(only ? { only } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(reuse ? { reuse } : {}),
+      ...(keep ? { keep } : {}),
+      ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    });
+  if (options.dryRun) {
+    const reuse = options.forkRun?.trim() || (options.fresh || picksSteps ? undefined : "auto");
+    const res = await request<any>(
+      ctx,
+      `/flows/${encodeURIComponent(flowId.trim())}/preview?${qs}`,
+      { method: "POST", headers: { "x-user-id": "cli" }, body: startBody(reuse) }
+    );
+    return { started: false, preview: res.data ?? res };
+  }
+
   let forkRunId = options.forkRun?.trim();
+  // The start itself takes the steps over when it needs options that fork-run does not have
+  let reuse = keep || maxCostUsd !== undefined ? forkRunId : undefined;
+  if (reuse) forkRunId = undefined;
+  if (keep) reuse ??= "auto";
   // Outside dev a plain run always starts: scheduled scripts rely on it
-  if (!forkRunId && !options.fresh && !picksSteps && (options.continue || ctx.env === "dev")) {
+  if (!forkRunId && !reuse && !options.fresh && !picksSteps && (options.continue || ctx.env === "dev")) {
     const plan = await fetchReusePlan(
       ctx,
       flowId.trim(),
@@ -311,7 +411,8 @@ export async function triggerOrForkFlowForCli(
         );
       }
       if (plan.action === "open") return describeReuse(flowId.trim(), plan);
-      forkRunId = plan.sourceRunId;
+      if (maxCostUsd !== undefined) reuse = plan.sourceRunId;
+      else forkRunId = plan.sourceRunId;
     } else if (plan?.worthReusing) {
       return describeReuse(flowId.trim(), plan);
     }
@@ -348,12 +449,7 @@ export async function triggerOrForkFlowForCli(
         headers: {
           "x-user-id": "cli",
         },
-        body: JSON.stringify({
-          trigger: triggerPayload,
-          ...(only ? { only } : {}),
-          ...(from ? { from } : {}),
-          ...(to ? { to } : {}),
-        }),
+        body: startBody(reuse),
       }
     );
     triggered = execRes.data ?? execRes;
@@ -499,10 +595,19 @@ export async function selectFlowRunAttemptForCli(
 
 export async function resumeFlowRunForCli(
   runId: string,
-  options: Options & { decision?: string; decisionPayload?: unknown }
+  options: Options & { decision?: string; decisionPayload?: unknown; maxCost?: string }
 ): Promise<any> {
+  const maxCostUsd = parseUsd(options.maxCost, "--max-cost");
   const ctx = await withServer(options);
   const qs = `serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}`;
+  if (maxCostUsd !== undefined) {
+    const res = await request<any>(
+      ctx,
+      `/flows/runs/${encodeURIComponent(runId.trim())}/replay?${qs}`,
+      { method: "POST", body: JSON.stringify({ mode: "continue", maxCostUsd }) }
+    );
+    return res.data ?? res;
+  }
   const decision =
     options.decisionPayload !== undefined
       ? options.decisionPayload
@@ -596,10 +701,18 @@ export function flowsCommand(): Command {
       .option("--only <steps>", "Run only these steps, comma-separated; the others are recorded as skipped")
       .option("--from <step>", "Run this step and everything after it")
       .option("--to <step>", "Run this step and everything before it (with --from: the steps between)")
+      .option("--keep <steps>", "Keep these finished steps of an earlier run, comma-separated, although something changed")
+      .option("--max-cost <usd>", "Pause the run before its AI calls cost more than this")
+      .option("--dry-run", "Show which steps would be kept and run and what they cost; start nothing")
       .option("--wait", "Stream live SSE events until completion (wakes up automatically after Human approval)")
       .option("--open", "Open the Studio Canvas URL in the default browser")
   ).action(async (flowId: string, opts) => {
     const out = await triggerOrForkFlowForCli(flowId, opts);
+    if (out.preview) {
+      if (opts.json) console.log(JSON.stringify(out.preview, null, 2));
+      else printFlowPreview(out.preview);
+      return;
+    }
     // A run that was asked for but not started must not look like success to scripts
     if (out.started === false && !opts.continue) process.exitCode = 3;
     if (opts.json) {
@@ -622,6 +735,9 @@ export function flowsCommand(): Command {
     }
     console.log(`✔ Flow Run: ${out.executionId || out.runId}  [${out.status}]`);
     for (const warning of out.warnings ?? []) console.log(`  ⚠ ${warning}`);
+    if (out.keptSteps) {
+      console.log(`  Kept from ${out.reusedFromRunId}: ${out.keptSteps.join(", ") || "nothing yet"}`);
+    }
     if (out.studioUrl) console.log(`  Studio Canvas:      ${out.studioUrl}`);
     if (out.operatorUrl) console.log(`  Operator Workbench: ${out.operatorUrl}`);
     if (out.output !== undefined && out.output !== null) {
@@ -728,7 +844,8 @@ export function flowsCommand(): Command {
   sharedFlowTargetOptions(
     runsCmd
       .command("resume <runId>")
-      .description("Continue a waiting FlowRun: answer a human step, or repeat an AI call whose answer was lost")
+      .description("Continue a waiting FlowRun: answer a human step, repeat an AI call whose answer was lost, or raise a spending limit")
+      .option("--max-cost <usd>", "New spending limit for a run that paused at its limit")
       .option("-d, --decision <jsonOrFile>", "Decision JSON string or @path/to/decision.json")
   ).action(async (runId: string, opts) => {
     const out = await resumeFlowRunForCli(runId, opts);

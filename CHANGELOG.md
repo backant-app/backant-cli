@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - `backant flows batches start|list|get|cancel|retry-failed` manage many runs of a flow as one batch. Types cover `ctx.flows.batch`, `cancelBatch` and `retryFailed`.
+- `backant flows run --dry-run` shows which steps a start would keep and run and what they cost, without starting it. Types cover `ctx.flows.preview`.
+- `backant flows run --keep <steps>` keeps finished steps although something changed, and `--max-cost <usd>` pauses a run before its AI calls cost more. `backant flows runs resume --max-cost <usd>` raises the limit. Types cover `reuse`, `keep` and `maxCostUsd`.
+- `backant validate` checks `maxCostUsd` in `flow.json`; `backant export` stops with a clear message when a flow uses it.
 - `backant flows runs replay --failed-items` runs only the loop items again that failed and went on through `onError`.
 
 ## [0.7.35] - 2026-12-25

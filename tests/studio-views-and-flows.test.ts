@@ -13,7 +13,7 @@ import { writeViewsFromSnapshot } from "../src/utils/snapshot-writer.js";
 import { MCP_TOOLS } from "../src/commands/mcp.js";
 import { Command } from "commander";
 import { getConnectionTarget, saveAuthProfile } from "../src/utils/connection.js";
-import { flowsCommand, replayFlowRunForCli, triggerOrForkFlowForCli } from "../src/commands/flows.js";
+import { flowsCommand, replayFlowRunForCli, resumeFlowRunForCli, triggerOrForkFlowForCli } from "../src/commands/flows.js";
 
 test("scanStudioViews compiles .tsx and .html views into lean (<8 KB) importmap + strict-CSP bundles and restores original source on pull", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-views-test-"));
@@ -222,6 +222,36 @@ test("flows run --fork-run picks the steps itself unless --from-node is given", 
       { sourceRunId: "run_x", auto: true },
       { sourceRunId: "run_x", fromNodeId: "review" },
     ]);
+  });
+});
+
+test("flows run previews, keeps steps by hand and limits spending", async () => {
+  await withFlowApi({ plan: reusablePlan }, async ({ target, calls }) => {
+    const input = { ...target, inputPayload: { n: 1 } };
+    const trigger = { n: 1 };
+    const out = await triggerOrForkFlowForCli("lesson", { ...input, dryRun: true, keep: "voice, music" });
+    assert.equal(out.started, false);
+    await triggerOrForkFlowForCli("lesson", { ...input, dryRun: true, fresh: true });
+    await triggerOrForkFlowForCli("lesson", { ...input, keep: "voice" });
+    await triggerOrForkFlowForCli("lesson", { ...input, forkRun: "run_x", keep: "voice" });
+    await triggerOrForkFlowForCli("lesson", { ...input, continue: true, maxCost: "2.5" });
+    await resumeFlowRunForCli("run_x", { ...target, maxCost: "5" });
+    assert.deepEqual(
+      calls.filter((c) => !c.path.endsWith("/reuse-plan")).map((c) => [c.path, c.body]),
+      [
+        ["/flows/lesson/preview", { trigger, reuse: "auto", keep: ["voice", "music"] }],
+        ["/flows/lesson/preview", { trigger }],
+        ["/flows/lesson/execute", { trigger, reuse: "auto", keep: ["voice"] }],
+        ["/flows/lesson/execute", { trigger, reuse: "run_x", keep: ["voice"] }],
+        ["/flows/lesson/execute", { trigger, reuse: "run_old", maxCostUsd: 2.5 }],
+        ["/flows/runs/run_x/replay", { mode: "continue", maxCostUsd: 5 }],
+      ]
+    );
+    await assert.rejects(triggerOrForkFlowForCli("lesson", { ...input, maxCost: "free" }), /US dollars/);
+    await assert.rejects(
+      triggerOrForkFlowForCli("lesson", { ...input, keep: "voice", fresh: true }),
+      /--keep takes steps/
+    );
   });
 });
 

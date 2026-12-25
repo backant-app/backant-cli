@@ -409,12 +409,22 @@ interface BackantStepSelection {
   to?: string;
 }
 
+/** Take finished steps over from an earlier run, and limit what the run spends on AI calls. */
+interface BackantFlowRunOptions extends BackantStepSelection {
+  /** "auto": the earlier run with the same input that saves the most; or a run id. */
+  reuse?: "auto" | (string & {});
+  /** Finished top-level steps to keep although their code or an earlier step changed. */
+  keep?: string[];
+  /** Pause the run before its ctx.services.ai calls cost more than this. */
+  maxCostUsd?: number;
+}
+
 interface BackantFlows {
   /** Start a flow of this project. "started" is false when its singleton rule kept an earlier run. */
   start(
     flowId: string,
     input?: Record<string, any>,
-    options?: { idempotencyKey?: string; ifQueued?: "keep" | "run-first" } & BackantStepSelection
+    options?: { idempotencyKey?: string; ifQueued?: "keep" | "run-first" } & BackantFlowRunOptions
   ): Promise<{
     runId: string;
     started: boolean;
@@ -422,12 +432,38 @@ interface BackantFlows {
     reason?: "duplicate" | "already_running" | "already_queued";
     /** Selected steps that need the result of a step that will not run. */
     warnings?: string[];
+    /** The run whose finished steps this one took over, and which steps those are. */
+    reusedFromRunId?: string;
+    keptSteps?: string[];
+  }>;
+  /** What "start" with the same arguments would keep, run and spend. Starts nothing, costs nothing. */
+  preview(
+    flowId: string,
+    input?: Record<string, any>,
+    options?: BackantFlowRunOptions
+  ): Promise<{
+    sourceRunId: string | null;
+    steps: Array<{
+      stepId: string;
+      name: string;
+      /** "run_if_needed": only if an earlier step gives something new or a condition leads there. */
+      action: "keep" | "run" | "run_if_needed" | "skip";
+      reason?: string;
+      /** What the step cost the last time it finished; null when it never did. */
+      costUsd: number | null;
+    }>;
+    keptCostUsd: number;
+    estimatedCostUsd: number;
+    estimatedMaxCostUsd: number;
+    unknownCostSteps: string[];
+    maxCostUsd: number | null;
+    warnings?: string[];
   }>;
   /** Start one run per item. "index" is the item's position in the list. */
   startMany(
     flowId: string,
     items: Array<{ input?: Record<string, any>; idempotencyKey?: string }>,
-    options?: BackantStepSelection
+    options?: BackantStepSelection & { reuse?: "auto"; maxCostUsd?: number }
   ): Promise<{
     batchId: string;
     started: Array<{ index: number; runId: string }>;

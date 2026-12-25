@@ -145,6 +145,14 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
           'Exported code does not stop at an unanswered AI call yet. Remove onUncertainAiCall: "stop" from the flow before exporting.',
       });
     }
+    if (flowDef.flow?.maxCostUsd !== undefined) {
+      blockers.push({
+        code: "FLOW_SPENDING_LIMIT_NOT_EXPORTABLE",
+        path: flowDef.file.entry,
+        message:
+          "Exported code does not stop at a spending limit yet. Remove maxCostUsd from the flow before exporting.",
+      });
+    }
     const startRules = ["singleton", "concurrency"].filter((rule) => flowDef.flow?.[rule]);
     if (startRules.length > 0) {
       blockers.push({
