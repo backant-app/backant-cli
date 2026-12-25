@@ -6,13 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.38] - 2026-12-25
+
+### Added
+- Types cover `ctx.flows.run`, `cancel` and `continue` for following and steering one run from code.
+- `backant flows batches list --before <batchId>` shows older batches.
+
 ## [0.7.37] - 2026-12-25
 
 ### Added
 - `backant flows run --dry-run` shows which steps a start would keep and run and what they cost, without starting it. Types cover `ctx.flows.preview`.
 - `backant flows run --keep <steps>` keeps finished steps although something changed, and `--max-cost <usd>` pauses a run before its AI calls cost more. `backant flows runs resume --max-cost <usd>` raises the limit. Types cover `reuse`, `keep` and `maxCostUsd`.
-- Types cover `ctx.flows.run`, `cancel` and `continue` for following and steering one run from code.
-- `backant flows batches list --before <batchId>` shows older batches.
 - `backant validate` checks `maxCostUsd` in `flow.json`; `backant export` stops with a clear message when a flow uses it.
 
 ## [0.7.36] - 2026-12-25
