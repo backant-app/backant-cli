@@ -214,6 +214,7 @@ CMD ["node", "dist/index.js"]
       "DASHSCOPE_API_KEY=",
       "OPENROUTER_API_KEY=",
       "ELEVENLABS_API_KEY=",
+      "GOOGLE_TTS_API_KEY=",
       "POLLY_ACCESS_KEY_ID=",
       "POLLY_SECRET_ACCESS_KEY=",
       "POLLY_REGION=eu-central-1",
