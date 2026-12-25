@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.33] - 2026-12-25
+
 ### Fixed
 - `backant validate` accepts `config.ts` files that export runtime settings (`secrets`, `secretBindings`, `egress`, `authorization`, `timeoutMs`) as plain values.
 - `backant validate` reports a subflow `inputMapping` that has no effect because `ctxPolicy` is not `"subset"`.
