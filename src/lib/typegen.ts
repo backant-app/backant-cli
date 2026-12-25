@@ -473,6 +473,29 @@ interface BackantFlows {
     cancelled?: boolean;
     warnings?: string[];
   }>;
+  /** Status, step states and result of one run. */
+  run(runId: string): Promise<{
+    runId: string;
+    flowId: string;
+    status: "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
+    /** What the run waits for; "reason" is "SPENDING_LIMIT" or "AI_CALL_UNCERTAIN" when it needs "continue". */
+    waitingFor: {
+      kind: string;
+      stepId: string;
+      reason?: string;
+      spend?: { limitUsd: number; spentUsd: number; nextCallUsd: number };
+    } | null;
+    output: any;
+    error: string | null;
+    steps: Array<{ stepId: string; status: string }>;
+    maxCostUsd: number | null;
+    startedAt: number | null;
+    finishedAt: number | null;
+  }>;
+  /** Cancel one run. "cancelled" is false when it had already ended. */
+  cancel(runId: string): Promise<{ runId: string; cancelled: boolean }>;
+  /** Continue a run that paused at its spending limit (pass a higher one) or at an uncertain AI call. */
+  continue(runId: string, options?: { maxCostUsd?: number }): Promise<{ runId: string; status: "queued" }>;
   /** Progress of a "startMany" batch. "kept" are items covered by an earlier run. */
   batch(batchId: string): Promise<{
     batchId: string;
