@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.39] - 2026-12-26
+
+### Changed
+- The agent skill explains who can answer a human step through a run link, and when a custom view needs its own approve and reject buttons.
+
 ## [0.7.38] - 2026-12-25
 
 ### Added
