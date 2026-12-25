@@ -287,6 +287,66 @@ describe("validateProject", () => {
     assert.match(msgs, /exactly 1 parameter: \(ctx\)/);
   });
 
+  it("accepts runtime settings in config.ts and still checks its { value, options } fields", () => {
+    const root = makeProject();
+    const configPath = path.join(root, "routes", "hello", "config.ts");
+    const settings = `export const secrets = ["API_KEY"];
+export const secretBindings = { API_KEY: { host: "api.example.com" } } as const;
+export const egress = { allow: ["api.example.com"] };
+export const authorization = { type: "role", roles: ["admin"] };
+export const timeoutMs = 20_000;
+`;
+    const configErrors = (content: string) => {
+      writeText(configPath, content);
+      return validateProject(root, { skipTypeScript: true })
+        .errors.filter((e) => e.path.endsWith("config.ts"))
+        .map((e) => e.message);
+    };
+
+    assert.deepEqual(configErrors(settings), []);
+    assert.deepEqual(
+      configErrors(
+        `${settings}export const limit = { value: 5, options: { type: "number", label: "Limit" } };\n`
+      ),
+      []
+    );
+    assert.match(configErrors(`${settings}export const limit = 5;\n`).join(), /\{ value, options \}/);
+    assert.match(
+      configErrors(
+        `${settings}export const limit = { value: "x", options: { type: "number", label: "Limit" } };\n`
+      ).join(),
+      /value must be a number/
+    );
+  });
+
+  it("rejects subflow inputMapping that would be ignored", () => {
+    const root = makeProject();
+    const mappingErrors = (ctxPolicy?: string) => {
+      writeJson(path.join(root, "flows", "parent", "flow.json"), {
+        name: "parent",
+        entry: "start",
+        nodes: {
+          start: { id: "start", type: "trigger", nodeName: "start", next: { nodeId: "child" } },
+          child: {
+            id: "child",
+            type: "subflow",
+            nodeName: "child",
+            flowId: "welcome-user",
+            inputMapping: { id: "trigger.id" },
+            ...(ctxPolicy ? { ctxPolicy } : {}),
+          },
+        },
+      });
+      return validateProject(root, { skipTypeScript: true }).errors.filter((e) =>
+        /inputMapping only takes effect/.test(e.message)
+      ).length;
+    };
+
+    assert.equal(mappingErrors(), 1);
+    assert.equal(mappingErrors("clone"), 1);
+    assert.equal(mappingErrors("subset"), 0);
+  });
+
   it("allows top-level const and TypeScript types in action.ts while rejecting runtime imports", () => {
     const root = makeProject();
 

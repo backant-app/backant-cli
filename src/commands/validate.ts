@@ -2,6 +2,7 @@ import { Command } from "commander";
 import fs from "fs";
 import path from "path";
 import { execSync } from "child_process";
+import ts from "typescript";
 import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
@@ -427,6 +428,60 @@ function checkRuntimePitfalls(
   }
 }
 
+/** Runtime settings `config.ts` exports as plain values instead of `{ value, options }` fields. */
+const RUNTIME_SETTING_EXPORTS = new Set([
+  "secrets",
+  "secretBindings",
+  "egress",
+  "authorization",
+  "timeoutMs",
+]);
+
+function unwrapExpression(node: ts.Expression | undefined): ts.Expression | undefined {
+  let current = node;
+  while (
+    current &&
+    (ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isParenthesizedExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function isRuntimeSetting(declaration: ts.VariableDeclaration): boolean {
+  if (
+    !ts.isIdentifier(declaration.name) ||
+    !RUNTIME_SETTING_EXPORTS.has(declaration.name.text)
+  ) {
+    return false;
+  }
+  const value = unwrapExpression(declaration.initializer);
+  if (!value || !ts.isObjectLiteralExpression(value)) return true;
+  const keys = value.properties.map((p) => p.name?.getText().replace(/["']/g, ""));
+  return !(keys.includes("value") && keys.includes("options"));
+}
+
+/** Drop runtime setting exports, leaving the `{ value, options }` fields to check. */
+function withoutRuntimeSettings(content: string): { rest: string; removed: boolean } {
+  const source = ts.createSourceFile(
+    "config.ts",
+    content,
+    ts.ScriptTarget.ES2022,
+    true
+  );
+  let removed = false;
+  const kept = source.statements.filter((statement) => {
+    const isSetting =
+      ts.isVariableStatement(statement) &&
+      statement.declarationList.declarations.every(isRuntimeSetting);
+    removed ||= isSetting;
+    return !isSetting;
+  });
+  return { rest: kept.map((s) => s.getText(source)).join("\n"), removed };
+}
+
 function validateConfigFile(
   actionPath: string,
   routeJsonPath: string,
@@ -443,10 +498,15 @@ function validateConfigFile(
     return true;
   }
 
-  const content = fs.readFileSync(configPath, "utf-8");
+  const { rest: content, removed: hasRuntimeSettings } = withoutRuntimeSettings(
+    fs.readFileSync(configPath, "utf-8")
+  );
 
   // 1. Check for export const pattern
   const exportConstRegex = /export\s+const\s+\w+\s*=/;
+  if (hasRuntimeSettings && !/\bexport\b/.test(content)) {
+    return true;
+  }
   if (!exportConstRegex.test(content)) {
     addError(
       ctx,
@@ -2495,6 +2555,12 @@ function validateFlowGraph(
             ctx,
             nodeLabel,
             `subflow node ctxPolicy "${node.ctxPolicy}" must be one of: inherit, clone, subset`
+          );
+        } else if (node.inputMapping !== undefined && node.ctxPolicy !== "subset") {
+          addError(
+            ctx,
+            nodeLabel,
+            'subflow node inputMapping only takes effect with ctxPolicy "subset"; add it or remove inputMapping'
           );
         }
         break;
