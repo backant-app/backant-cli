@@ -357,7 +357,7 @@ export const timeoutMs = 20_000;
         nodes: { start: { id: "start", type: "trigger", nodeName: "start" } },
       });
       return validateProject(root, { skipTypeScript: true }).errors.filter((e) =>
-        /singleton\.key|concurrency\.limit|queuedVersion/.test(e.message)
+        /singleton\.key|concurrency\.limit|queuedVersion|onUncertainAiCall/.test(e.message)
       ).length;
     };
 
@@ -366,12 +366,13 @@ export const timeoutMs = 20_000;
         singleton: { key: "trigger.lessonId" },
         concurrency: { limit: 2, single: 1 },
         queuedVersion: "latest",
+        onUncertainAiCall: "stop",
       }),
       0
     );
     assert.equal(
-      ruleErrors({ singleton: {}, concurrency: { limit: 0 }, queuedVersion: "newest" }),
-      3
+      ruleErrors({ singleton: {}, concurrency: { limit: 0 }, queuedVersion: "newest", onUncertainAiCall: "ask" }),
+      4
     );
   });
 

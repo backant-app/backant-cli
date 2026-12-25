@@ -402,27 +402,38 @@ interface BackantJobs {
   ): Promise<{ jobId: string; status?: string; result?: any; readonly id?: never; readonly jobRunId?: never }>;
 }
 
+/** Run only part of a flow. Steps are named by id, or by path inside loops, branches and subflows. */
+interface BackantStepSelection {
+  only?: string[];
+  from?: string;
+  to?: string;
+}
+
 interface BackantFlows {
   /** Start a flow of this project. "started" is false when its singleton rule kept an earlier run. */
   start(
     flowId: string,
     input?: Record<string, any>,
-    options?: { idempotencyKey?: string; ifQueued?: "keep" | "run-first" }
+    options?: { idempotencyKey?: string; ifQueued?: "keep" | "run-first" } & BackantStepSelection
   ): Promise<{
     runId: string;
     started: boolean;
     status: string;
     reason?: "duplicate" | "already_running" | "already_queued";
+    /** Selected steps that need the result of a step that will not run. */
+    warnings?: string[];
   }>;
   /** Start one run per item. "index" is the item's position in the list. */
   startMany(
     flowId: string,
-    items: Array<{ input?: Record<string, any>; idempotencyKey?: string }>
+    items: Array<{ input?: Record<string, any>; idempotencyKey?: string }>,
+    options?: BackantStepSelection
   ): Promise<{
     batchId: string;
     started: Array<{ index: number; runId: string }>;
     alreadyRunning: Array<{ index: number; runId: string }>;
     alreadyQueued: Array<{ index: number; runId: string }>;
+    warnings?: string[];
   }>;
 }
 

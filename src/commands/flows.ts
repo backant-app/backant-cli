@@ -255,6 +255,10 @@ export async function triggerOrForkFlowForCli(
     continue?: boolean;
     /** Start from the first step even if finished steps could be kept */
     fresh?: boolean;
+    /** Run only these steps (comma-separated); the others are skipped */
+    only?: string;
+    from?: string;
+    to?: string;
     wait?: boolean;
     open?: boolean;
     resolveAssets?: boolean;
@@ -279,9 +283,20 @@ export async function triggerOrForkFlowForCli(
     throw new Error("--from-node needs --fork-run <runId>.");
   }
 
+  const only = options.only
+    ?.split(",")
+    .map((step) => step.trim())
+    .filter(Boolean);
+  const from = options.from?.trim();
+  const to = options.to?.trim();
+  const picksSteps = Boolean(options.only !== undefined || from || to);
+  if (picksSteps && (options.continue || options.forkRun)) {
+    throw new Error("--only, --from and --to start a new run; drop --continue / --fork-run.");
+  }
+
   let forkRunId = options.forkRun?.trim();
   // Outside dev a plain run always starts: scheduled scripts rely on it
-  if (!forkRunId && !options.fresh && (options.continue || ctx.env === "dev")) {
+  if (!forkRunId && !options.fresh && !picksSteps && (options.continue || ctx.env === "dev")) {
     const plan = await fetchReusePlan(
       ctx,
       flowId.trim(),
@@ -334,6 +349,9 @@ export async function triggerOrForkFlowForCli(
         },
         body: JSON.stringify({
           trigger: triggerPayload,
+          ...(only ? { only } : {}),
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
         }),
       }
     );
@@ -568,6 +586,9 @@ export function flowsCommand(): Command {
       .option("--fresh", "Start from the first step even if finished steps could be kept")
       .option("--fork-run <sourceRunId>", "Keep the finished steps of this run (every step that must run again is picked automatically)")
       .option("--from-node <nodeId>", "With --fork-run: re-run from this nodeId instead of the automatic choice")
+      .option("--only <steps>", "Run only these steps, comma-separated; the others are recorded as skipped")
+      .option("--from <step>", "Run this step and everything after it")
+      .option("--to <step>", "Run this step and everything before it (with --from: the steps between)")
       .option("--wait", "Stream live SSE events until completion (wakes up automatically after Human approval)")
       .option("--open", "Open the Studio Canvas URL in the default browser")
   ).action(async (flowId: string, opts) => {
@@ -579,6 +600,10 @@ export function flowsCommand(): Command {
       return;
     }
     if (out.started === false) {
+      if (!out.next) {
+        console.log(`• Not started: run ${out.runId} with the same singleton key is ${out.status}.`);
+        return;
+      }
       console.log(`• ${out.message}`);
       if (out.next.continue) {
         console.log(`  Keep them and continue: ${out.next.continue}`);
@@ -589,6 +614,7 @@ export function flowsCommand(): Command {
       return;
     }
     console.log(`✔ Flow Run: ${out.executionId || out.runId}  [${out.status}]`);
+    for (const warning of out.warnings ?? []) console.log(`  ⚠ ${warning}`);
     if (out.studioUrl) console.log(`  Studio Canvas:      ${out.studioUrl}`);
     if (out.operatorUrl) console.log(`  Operator Workbench: ${out.operatorUrl}`);
     if (out.output !== undefined && out.output !== null) {
@@ -694,7 +720,7 @@ export function flowsCommand(): Command {
   sharedFlowTargetOptions(
     runsCmd
       .command("resume <runId>")
-      .description("Submit human approval / decision JSON to resume a waiting FlowRun")
+      .description("Continue a waiting FlowRun: answer a human step, or repeat an AI call whose answer was lost")
       .option("-d, --decision <jsonOrFile>", "Decision JSON string or @path/to/decision.json")
   ).action(async (runId: string, opts) => {
     const out = await resumeFlowRunForCli(runId, opts);

@@ -2226,7 +2226,7 @@ function validateFlowStartRules(
   filePath: string,
   ctx: ValidationContext
 ): void {
-  const { singleton, concurrency, queuedVersion } = flow;
+  const { singleton, concurrency, queuedVersion, onUncertainAiCall } = flow;
   const isPlaceCount = (value: unknown) => Number.isInteger(value) && Number(value) >= 1;
   if (
     singleton !== undefined &&
@@ -2251,6 +2251,9 @@ function validateFlowStartRules(
   }
   if (queuedVersion !== undefined && !["pinned", "latest"].includes(queuedVersion)) {
     addError(ctx, filePath, 'queuedVersion must be "pinned" or "latest"');
+  }
+  if (onUncertainAiCall !== undefined && !["retry", "stop"].includes(onUncertainAiCall)) {
+    addError(ctx, filePath, 'onUncertainAiCall must be "retry" or "stop"');
   }
 }
 
