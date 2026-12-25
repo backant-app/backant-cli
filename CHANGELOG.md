@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.32] - 2026-12-25
+
 ### Added
 - `backant export` supports Google Cloud Text-to-Speech (`google-tts/wavenet`, `google-tts/chirp3-hd`, `google-tts/standard`, `google-tts/neural2`, `google-tts/studio`) through a standalone `src/lib/google-tts.ts`.
 - The `backant` agent skill documents the Google Cloud TTS models, voices, and `GOOGLE_TTS_API_KEY`.
