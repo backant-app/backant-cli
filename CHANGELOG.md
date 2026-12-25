@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.31] - 2026-12-25
+
 ### Added
 - `backant export` supports Amazon Polly speech (`polly/standard`, `polly/neural`, `polly/generative`, `polly/long-form`) through a standalone `src/lib/polly.ts`.
 - The `backant` agent skill documents Polly models, voices, and the `POLLY_*` secrets.
