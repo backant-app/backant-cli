@@ -65,6 +65,7 @@ describe("backant export — deterministic, self-verifying standalone compiler",
         file: { entry: "flows/ruled/flow.json" },
         flow: {
           singleton: { key: "trigger.id" },
+          onUncertainAiCall: "stop",
           entry: "work",
           nodes: {
             work: {
@@ -77,7 +78,11 @@ describe("backant export — deterministic, self-verifying standalone compiler",
         },
       };
       const codes = analyzeSnapshot({ ...snapshot, flows: [flowDef] }).blockers.map((b) => b.code);
-      assert.deepEqual(codes, ["FLOW_START_RULES_NOT_EXPORTABLE", "CTX_FLOWS_NOT_EXPORTABLE"]);
+      assert.deepEqual(codes, [
+        "FLOW_AI_CALL_RULE_NOT_EXPORTABLE",
+        "FLOW_START_RULES_NOT_EXPORTABLE",
+        "CTX_FLOWS_NOT_EXPORTABLE",
+      ]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

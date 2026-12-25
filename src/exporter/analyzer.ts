@@ -137,6 +137,14 @@ export function analyzeSnapshot(snapshot: StudioSnapshot): ProjectAnalysis {
     allCodeEntries.push({ path: job.file.entry, code: job.code });
   }
   for (const flowDef of snapshot.flows || []) {
+    if (flowDef.flow?.onUncertainAiCall === "stop") {
+      blockers.push({
+        code: "FLOW_AI_CALL_RULE_NOT_EXPORTABLE",
+        path: flowDef.file.entry,
+        message:
+          'Exported code does not stop at an unanswered AI call yet. Remove onUncertainAiCall: "stop" from the flow before exporting.',
+      });
+    }
     const startRules = ["singleton", "concurrency"].filter((rule) => flowDef.flow?.[rule]);
     if (startRules.length > 0) {
       blockers.push({

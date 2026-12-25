@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - `backant flows run --only`, `--from` and `--to` run part of a flow; the other steps are recorded as skipped. Types cover the same options on `ctx.flows.start` and `ctx.flows.startMany`.
 - `backant validate` checks `onUncertainAiCall` in `flow.json`.
+- `backant export` stops with a clear message when a flow uses `onUncertainAiCall: "stop"`, which exported code does not support yet.
 
 ### Fixed
 - `backant flows run` prints which run is active instead of failing when the flow's singleton rule keeps an earlier run.
