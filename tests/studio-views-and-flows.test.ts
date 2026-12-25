@@ -11,7 +11,9 @@ import {
 } from "../src/utils/view-scanner.js";
 import { writeViewsFromSnapshot } from "../src/utils/snapshot-writer.js";
 import { MCP_TOOLS } from "../src/commands/mcp.js";
-import { replayFlowRunForCli, triggerOrForkFlowForCli } from "../src/commands/flows.js";
+import { Command } from "commander";
+import { getConnectionTarget, saveAuthProfile } from "../src/utils/connection.js";
+import { flowsCommand, replayFlowRunForCli, triggerOrForkFlowForCli } from "../src/commands/flows.js";
 
 test("scanStudioViews compiles .tsx and .html views into lean (<8 KB) importmap + strict-CSP bundles and restores original source on pull", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-views-test-"));
@@ -233,5 +235,40 @@ test("flows runs replay explains a changed flow and replays the old graph only w
     assert.equal(calls[0]?.body.allowOutdatedGraph, undefined);
     await assert.rejects(replayFlowRunForCli("run_x", { ...target, oldGraph: true }));
     assert.equal(calls[1]?.body.allowOutdatedGraph, true);
+  });
+});
+
+test("flows batches sends each command to the batch endpoints of the target environment", async () => {
+  const program = () => new Command().exitOverride().addCommand(flowsCommand());
+  await withFlowApi({ plan: null }, async ({ target, calls }) => {
+    const flags = ["--url", target.url, "--server", target.server, "--env", "dev", "--json"];
+    const { HOME } = process.env;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "backant-batches-"));
+    process.env.HOME = home;
+    saveAuthProfile(getConnectionTarget({ url: target.url }), target.url, { accessToken: target.token } as any);
+    const log = console.log;
+    console.log = () => {};
+    try {
+      const flows = (...args: string[]) =>
+        program().parseAsync(["flows", ...args, ...flags], { from: "user" });
+      await flows("batches", "start", "lesson", "--items", '[{"input":{"n":1}}]', "--only", "audio, publish");
+      await flows("batches", "cancel", "batch_1");
+      await flows("batches", "retry-failed", "batch_1");
+      await flows("runs", "replay", "run_1", "--failed-items");
+      await assert.rejects(flows("runs", "replay", "run_1", "--failed-items", "--node", "x"), /picks the steps itself/);
+    } finally {
+      console.log = log;
+      process.env.HOME = HOME;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+    assert.deepEqual(calls, [
+      {
+        path: "/flows/batches",
+        body: { flowId: "lesson", items: [{ input: { n: 1 } }], only: ["audio", "publish"] },
+      },
+      { path: "/flows/batches/batch_1/cancel", body: undefined },
+      { path: "/flows/batches/batch_1/retry-failed", body: undefined },
+      { path: "/flows/runs/run_1/replay", body: { allowCompleted: true, failedItems: true } },
+    ]);
   });
 });

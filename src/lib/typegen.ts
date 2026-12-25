@@ -433,7 +433,33 @@ interface BackantFlows {
     started: Array<{ index: number; runId: string }>;
     alreadyRunning: Array<{ index: number; runId: string }>;
     alreadyQueued: Array<{ index: number; runId: string }>;
+    /** True when the batch was cancelled while it was being started. */
+    cancelled?: boolean;
     warnings?: string[];
+  }>;
+  /** Progress of a "startMany" batch. "kept" are items covered by an earlier run. */
+  batch(batchId: string): Promise<{
+    batchId: string;
+    flowId: string;
+    total: number;
+    counts: Record<"queued" | "running" | "waiting" | "completed" | "failed" | "cancelled", number>;
+    kept: Array<{
+      index: number;
+      runId: string;
+      reason: "already_running" | "already_queued" | "already_started";
+    }>;
+    notStarted: number;
+    createdAt: number;
+    cancelledAt?: number;
+    runs: Array<{ index: number; runId: string; status: string; error?: string }>;
+  }>;
+  /** Stop new starts and cancel the waiting and running runs of a batch. */
+  cancelBatch(batchId: string): Promise<{ batchId: string; cancelled: number }>;
+  /** Run only the failed runs of a batch again; each keeps its finished steps. */
+  retryFailed(batchId: string): Promise<{
+    batchId: string;
+    retried: Array<{ index: number; runId: string }>;
+    notRetried: Array<{ index: number; runId: string; reason: string }>;
   }>;
 }
 

@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { addTargetOptions } from "../utils/connection.js";
+import { flowBatchesCommand } from "./flow-batches.js";
 import { request, withServer, type Options } from "./data-exploration.js";
 
-function parseJsonOrFileArg(raw?: string): any {
+export function parseJsonOrFileArg(raw?: string): any {
   if (raw === undefined || raw === "") return undefined;
   const trimmed = raw.trim();
   if (trimmed.startsWith("@")) {
@@ -412,9 +413,14 @@ export async function replayFlowRunForCli(
     pauseAfter?: boolean;
     /** Replay the graph the run was recorded on even though the flow changed since */
     oldGraph?: boolean;
+    /** Run every step again that failed and went on through its onError */
+    failedItems?: boolean;
     wait?: boolean;
   }
 ): Promise<any> {
+  if (options.failedItems && (options.node || options.path)) {
+    throw new Error("--failed-items picks the steps itself; leave out --node and --path");
+  }
   const ctx = await withServer(options);
   const qs = `serverId=${encodeURIComponent(ctx.serverId)}&env=${encodeURIComponent(ctx.env)}`;
 
@@ -444,6 +450,7 @@ export async function replayFlowRunForCli(
         ...(options.path?.trim() ? { fromLogicalPath: options.path.trim() } : {}),
         ...(Object.keys(aiOverrides).length > 0 ? { aiOverrides } : {}),
         allowCompleted: true,
+        ...(options.failedItems ? { failedItems: true } : {}),
         ...(options.pauseAfter ? { pauseAfter: true } : {}),
         ...(options.oldGraph ? { allowOutdatedGraph: true } : {}),
       }),
@@ -548,7 +555,7 @@ export async function exportFlowEvalCasesForCli(
   return payload;
 }
 
-function sharedFlowTargetOptions(cmd: Command): Command {
+export function sharedFlowTargetOptions(cmd: Command): Command {
   return addTargetOptions(cmd)
     .option("-s, --server <id>", "Server ID or project name")
     .option("-e, --env <env>", "Environment (dev, staging, prod)")
@@ -682,6 +689,7 @@ export function flowsCommand(): Command {
       .description("Replay a single loop iteration (--path), a specific node (--node), or failed step with optional AI overrides")
       .option("--node <nodeId>", "Target nodeId")
       .option("--path <logicalNodePath>", "Target exact iteration/branch path (e.g. paintAllViews[3].paintView)")
+      .option("--failed-items", "Run only the loop items (or steps) again that failed and went on through onError")
       .option("--model <model>", "Override AI model (e.g. gemini/gemini-3-pro-image-preview)")
       .option("--prompt <text>", "Iteration/leaf-scoped user prompt override")
       .option("--prompt-append <text>", "Additive prompt directive (safe for both single-step and loop-wide replay)")
@@ -744,5 +752,6 @@ export function flowsCommand(): Command {
     console.log(`✔ Cancelled ${runId} (${out.status})`);
   });
 
+  cmd.addCommand(flowBatchesCommand());
   return cmd;
 }

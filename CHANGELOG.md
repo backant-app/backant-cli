@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `backant flows batches start|list|get|cancel|retry-failed` manage many runs of a flow as one batch. Types cover `ctx.flows.batch`, `cancelBatch` and `retryFailed`.
+- `backant flows runs replay --failed-items` runs only the loop items again that failed and went on through `onError`.
+
 ## [0.7.35] - 2026-12-25
 
 ### Added
