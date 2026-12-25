@@ -81,7 +81,7 @@ export default async function (ctx) {
     assert.ok(envExample!.content.includes("DASHSCOPE_API_KEY="));
   });
 
-  it("exports working Amazon Polly and ElevenLabs speech", async () => {
+  it("exports working Amazon Polly, Google Cloud TTS, and ElevenLabs speech", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-ai-speech-"));
     const savedFetch = globalThis.fetch;
     const savedEnv = { ...process.env };
@@ -99,12 +99,16 @@ export default async function (ctx) {
       const requests: Array<{ url: string; headers: any; body: any }> = [];
       globalThis.fetch = (async (url: any, init: any) => {
         requests.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+        if (String(url).includes("texttospeech.googleapis.com")) {
+          return new Response(JSON.stringify({ audioContent: Buffer.alloc(48000).toString("base64") }));
+        }
         return new Response(new Uint8Array(32000));
       }) as any;
       Object.assign(process.env, {
         POLLY_ACCESS_KEY_ID: "AKIDEXAMPLE",
         POLLY_SECRET_ACCESS_KEY: "secret",
         ELEVENLABS_API_KEY: "xi-key",
+        GOOGLE_TTS_API_KEY: "g-key",
       });
       delete process.env.POLLY_REGION;
       const ai = createAiService({ create: async () => ({ id: "asset-1" }) });
@@ -118,6 +122,17 @@ export default async function (ctx) {
       assert.equal(requests.map((r) => r.body.Text).join(" "), text);
       assert.equal(polly.durationSec, 2.08);
       assert.ok(Math.abs(polly.usage.costUsd - (text.length / 1e6) * 16) < 1e-9);
+
+      requests.length = 0;
+      const turkish = "Şu ığdır üzümü çok güzelmiş, öğün için ağır değil. ".repeat(150).trim();
+      const google = await ai.speech({ model: "google-tts/chirp3-hd", voice: "Kore", language: "tr", text: turkish });
+      assert.equal(requests[0]!.url, "https://texttospeech.googleapis.com/v1/text:synthesize");
+      assert.equal(requests[0]!.headers["x-goog-api-key"], "g-key");
+      assert.deepEqual(requests[0]!.body.voice, { languageCode: "tr-TR", name: "tr-TR-Chirp3-HD-Kore" });
+      assert.ok(requests.length > 1 && requests.every((r) => Buffer.byteLength(r.body.input.text, "utf8") <= 5000));
+      assert.equal(requests.map((r) => r.body.input.text).join(" "), turkish);
+      assert.ok(Math.abs(google.usage.costUsd - (turkish.length / 1e6) * 30) < 1e-9);
+      await assert.rejects(ai.generateText({ model: "google-tts/wavenet", prompt: "x" }), /only supports ai\.speech/);
 
       requests.length = 0;
       await ai.speech({ model: ["elevenlabs/eleven_flash_v2_5"], voice: "Kore", text: "Merhaba" });

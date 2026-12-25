@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - `backant export` supports Amazon Polly speech (`polly/standard`, `polly/neural`, `polly/generative`, `polly/long-form`) through a standalone `src/lib/polly.ts`.
-- The `backant` agent skill documents Polly models, voices, and the `POLLY_*` secrets.
+- `backant export` supports Google Cloud Text-to-Speech (`google-tts/wavenet`, `google-tts/chirp3-hd`, `google-tts/standard`, `google-tts/neural2`, `google-tts/studio`) through a standalone `src/lib/google-tts.ts`.
+- The `backant` agent skill documents the Polly and Google Cloud TTS models, voices, and secrets.
 
 ### Fixed
 - Exported projects now call the ElevenLabs API for `elevenlabs/*` speech instead of sending an OpenAI-shaped request that always failed.

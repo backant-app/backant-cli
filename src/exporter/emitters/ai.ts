@@ -1,8 +1,9 @@
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
+import { GOOGLE_TTS_LIB_SOURCE } from "./ai-google-tts.js";
 import { POLLY_LIB_SOURCE } from "./ai-polly.js";
 
 /**
- * Emits `src/lib/ai.ts` and `src/lib/polly.ts` when a project uses `ctx.services.ai.*`.
+ * Emits `src/lib/ai.ts` and its speech provider files when a project uses `ctx.services.ai.*`.
  * Pure Node 20 + Web Fetch + S3/R2 Storage adapter with zero proprietary dependencies.
  */
 export function emitAiService(arch: ExportArchitecture): GeneratedFile[] {
@@ -11,10 +12,12 @@ export function emitAiService(arch: ExportArchitecture): GeneratedFile[] {
   }
 
   return [
+    { path: "src/lib/google-tts.ts", content: GOOGLE_TTS_LIB_SOURCE },
     { path: "src/lib/polly.ts", content: POLLY_LIB_SOURCE },
     {
       path: "src/lib/ai.ts",
       content: `import crypto from "node:crypto";
+import { synthesizeGoogleTts } from "./google-tts.js";
 import { synthesizePolly } from "./polly.js";
 
 export interface AIUsage {
@@ -56,6 +59,11 @@ const PRICING: Record<string, PricingSpec> = {
   "polly/neural": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 16.0 },
   "polly/generative": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 30.0 },
   "polly/long-form": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 100.0 },
+  "google-tts/standard": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 4.0 },
+  "google-tts/wavenet": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 4.0 },
+  "google-tts/neural2": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 16.0 },
+  "google-tts/chirp3-hd": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 30.0 },
+  "google-tts/studio": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 160.0 },
   "eleven_flash_v2_5": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 100.0 },
   "eleven_multilingual_v2": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsCharUsd: 200.0 },
   "whisper-1": { inUsd: 0, cachedUsd: 0, outUsd: 0, ttsSecUsd: 0.006 / 60 },
@@ -97,11 +105,14 @@ function parseTarget(spec: string): { provider: string; model: string; canonical
   const prefix = trimmed.slice(0, idx).toLowerCase();
   const rest = trimmed.slice(idx + 1);
   const aliases: Record<string, string> = { google: "gemini", dashscope: "qwen", claude: "anthropic" };
-  const known = new Set(["gemini", "openai", "anthropic", "groq", "qwen", "deepseek", "openrouter", "elevenlabs", "polly"]);
+  const known = new Set(["gemini", "openai", "anthropic", "groq", "qwen", "deepseek", "openrouter", "elevenlabs", "polly", "google-tts"]);
   const provider = known.has(prefix) ? prefix : aliases[prefix] || "openrouter";
   const model = known.has(prefix) || aliases[prefix] ? rest : trimmed;
   return { provider, model, canonicalId: \`\${provider}/\${model}\` };
 }
+
+/** Providers without a text API; their credentials are read in their own src/lib file. */
+const SPEECH_ONLY_PROVIDERS = new Set(["polly", "google-tts"]);
 
 function resolveCred(provider: string): { apiKey: string; baseURL: string } {
   const envMap: Record<string, { keys: string[]; base: string; baseKey: string }> = {
@@ -114,7 +125,7 @@ function resolveCred(provider: string): { apiKey: string; baseURL: string } {
     openrouter: { keys: ["OPENROUTER_API_KEY"], base: "https://openrouter.ai/api/v1", baseKey: "OPENROUTER_BASE_URL" },
     elevenlabs: { keys: ["ELEVENLABS_API_KEY"], base: "https://api.elevenlabs.io/v1", baseKey: "ELEVENLABS_BASE_URL" },
   };
-  if (provider === "polly") throw new Error("Amazon Polly (polly/*) only supports ai.speech");
+  if (SPEECH_ONLY_PROVIDERS.has(provider)) throw new Error(\`\${provider}/* only supports ai.speech\`);
   const cfg = envMap[provider] || envMap.openai;
   const apiKey = cfg.keys.map((k) => process.env[k]?.trim()).find(Boolean) || "";
   if (!apiKey) {
@@ -671,7 +682,7 @@ export function createAiService(
       for (let i = 0; i < targets.length; i++) {
         try {
           const target = targets[i];
-          const { apiKey, baseURL } = target.provider === "polly" ? { apiKey: "", baseURL: "" } : resolveCred(target.provider);
+          const { apiKey, baseURL } = SPEECH_ONLY_PROVIDERS.has(target.provider) ? { apiKey: "", baseURL: "" } : resolveCred(target.provider);
           const parts: Buffer[] = [];
           const sectionTimings: Array<{ id: string; startSec: number; endSec: number; durationSec: number; characters: number }> = [];
           let samples = 0;
@@ -702,7 +713,16 @@ export function createAiService(
                 engine: target.model,
                 text: sec.text,
                 voice,
-                isForeignVoice: GEMINI_AND_OPENAI_VOICES.has(voice.toLowerCase()) || isElevenLabsVoiceId(voice),
+                isForeignVoice: GEMINI_AND_OPENAI_VOICES.has(voice.toLowerCase()) || isElevenLabsVoiceId(voice) || voice.includes("-"),
+                language: input.language,
+                speed: input.speed,
+                signal: input.signal,
+              });
+            } else if (target.provider === "google-tts") {
+              pcm = await synthesizeGoogleTts({
+                engine: target.model,
+                text: sec.text,
+                voice: input.voice,
                 language: input.language,
                 speed: input.speed,
                 signal: input.signal,
