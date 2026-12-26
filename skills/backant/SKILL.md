@@ -15,6 +15,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Reuse valid project examples where available. If the project has no relevant example, consult `references/project-definitions.md` for the supported model and flow basics.
 - For application auth templates, BYOP email, organizations, data/custom policies, and admin vs runtime APIs, use `references/auth-and-email.md` and `be-studio-backend/docs/application-user-management.md`.
 - For zero-config built-in Storage (Cloudflare R2 presigned/multipart uploads, `auth.storage`, `ctx.assets`, and `backant storage`), use `references/storage.md`.
+- For frontend & full-stack SDKs (`@backant-app/chat-sdk`, `@backant-app/live-sdk`, `@backant-app/auth-sdk`, `@backant-app/flow-sdk`), use `references/sdks.md`.
 
 ## Make focused changes
 
@@ -67,8 +68,10 @@ Backant is a backend platform whose project definitions can be managed as files 
 - Never attach project files, schemas, environment variables, or secrets without explicit user permission.
 - To triage failed action requests (`5xx` or `traceId: "tr_..."`) or inspect action inputs/outputs, use `backant logs list --errors --since 24h` or `backant logs list --trace <traceId>` (list omits bodies), `backant logs ai --since 24h`, then `backant logs get <executionId>` to inspect `httpCalls` (including `errorCode` / `errorCause` on transport failures), `dbOperations`, `consoleLogs`, and (in `dev`) redacted `request.body` / `response.body` — or use the corresponding `backant_logs_list`, `backant_logs_get`, `backant_logs_ai`, `backant_ai_compare`, `backant_ai_eval`, `backant_call_endpoint`, and `backant_inspect_project` tools via `backant mcp`.
 
-## Flow Debugger SDK (`@backant-app/flow-sdk`)
-Use `@backant-app/flow-sdk` (`BackantFlowViewer` + `@backant-app/flow-sdk/styles.css`) when embedding a read-only Flow Debugger, schema-driven parameter inspector (`nodeParamSchemas`), isolated node testing (`onRunNode`), or step-by-step breakpoint controls (`breakpoints`, `onToggleBreakpoint`) in a React frontend.
+## Official Frontend & Full-Stack SDKs (see `references/sdks.md`)
+- **AI Chat & Resumable Streams (`@backant-app/chat-sdk`):** Use `createChatEngine()` (`@backant-app/chat-sdk/server`) with `ctx.services.ai.streamText` + `ctx.services.streams`, and `useChat()` (`@backant-app/chat-sdk/react`) or `ChatClient` (`@backant-app/chat-sdk`) for `< 1/3 >` tree branching, cross-thread forks, HITL `suspend` tools, `artifact` canvas updates, and `?afterSeq=` F5-safe reconnection.
+- **Flow Debugger SDK (`@backant-app/flow-sdk`):** Use `BackantFlowViewer` + `@backant-app/flow-sdk/styles.css` when embedding a read-only Flow Debugger, schema-driven parameter inspector (`nodeParamSchemas`), isolated node testing (`onRunNode`), or step-by-step breakpoint controls (`breakpoints`, `onToggleBreakpoint`) in a React frontend.
+- **Live Query & Flow Events (`@backant-app/live-sdk`):** Use `createLiveSDK`, `defineQuery`, `useLive` for realtime SSE model subscriptions, and `watchFlowRun({ baseUrl, serverId, env, runId, streamToken, onEvent })` for live FlowRun SSE events.
 
 ## Interactive Flow Studio Workbench, Visual AI, `x-ui` Lenses & `views/`
 
@@ -80,4 +83,4 @@ Use `@backant-app/flow-sdk` (`BackantFlowViewer` + `@backant-app/flow-sdk/styles
   - In `dev`, a plain `flows run` with an input that already has reusable paid or slow steps **starts nothing**: it returns `started: false` (CLI exit code `3`) with the kept steps, their cost, and both commands. Answer with `--continue`. `status: "result_available"` means that run already has the result, or is waiting for approval, on the current flow: read it with `flows runs get` instead of running again.
   - Use `--fresh` only when the user wants every step to run (and be billed) again, for example to compare model outputs. Do not add it to scripts or loops to get past the check, and do not vary the input to avoid it.
   - Failed run, or a run from before a structure change: `--fork-run <runId>` keeps its valid steps and picks the rest itself; add `--from-node <nodeId>` only to force a specific step to run again.
-- **Live Flow Events (`@backant-app/live-sdk`):** Use `watchFlowRun({ baseUrl, serverId, env, runId, streamToken, onEvent })` to stream real-time SSE run/node events in external apps.
+- **Live Flow Events (`@backant-app/live-sdk`):** See `references/sdks.md` for `watchFlowRun` and `useLive`.

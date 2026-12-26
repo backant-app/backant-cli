@@ -42,11 +42,18 @@ backant dev
 backant push --env prod
 ```
 
-## Frontend SDKs
+## Frontend & Full-Stack SDKs
+
+See the full [Official SDKs Guide](https://backant.app/docs/sdks.html):
 
 ```bash
-npm install @backant-app/auth-sdk @backant-app/live-sdk
+npm install @backant-app/auth-sdk @backant-app/live-sdk @backant-app/chat-sdk @backant-app/flow-sdk
 ```
+
+- **`@backant-app/auth-sdk`** — Application auth, MFA, OAuth, organizations, and R2 `auth.storage.*` uploads.
+- **`@backant-app/live-sdk`** — Type-safe realtime SSE Live Queries (`useLive`) and `watchFlowRun`.
+- **`@backant-app/chat-sdk`** — Headless tree/DAG AI chat (`useChat`), F5-safe resumable streams, HITL `suspend`/`artifact` tools, and `createChatEngine` (`@backant-app/chat-sdk/server`).
+- **`@backant-app/flow-sdk`** — Read-only React Flow DAG debugger (`BackantFlowViewer`), traces, parameter inspector, and breakpoints.
 
 ```ts
 import { createAuthSDK } from "@backant-app/auth-sdk";
@@ -176,6 +183,11 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant login [--staging\|--local]` | Authenticate via OAuth 2.1 + PKCE |
 | `backant accounts` | List, switch, rename, or log out of multiple accounts |
 | `backant overview [--json]` | Report CLI state, accounts, local projects, remote servers, and active ports |
+| `backant ui [--port 4111]` | Launch the local Backant Control Center web UI (`127.0.0.1`) |
+| `backant projects` | List, scan, or remove locally registered Backant projects |
+| `backant use` | Select the active project, server, or environment target |
+| `backant status` / `backant whoami` | Print current authentication session and linked target details |
+| `backant types` | Generate `.bestudio/backant.d.ts` and `tsconfig.json` from project models and jobs |
 | `backant dev` | Watch local project files, validate, and push to `dev` on save |
 | `backant push [options]` | Compile definition snapshot and deploy |
 | `backant pull [domain]` | Synchronize Studio edits back into local Git files |
@@ -191,6 +203,7 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 | `backant storage` | Manage Cloudflare R2 presigned/multipart uploads and asset records |
 | `backant secrets` | Manage encrypted environment secrets and Account Vault links |
 | `backant skill` | Install, sync, or print bundled AI coding agent skills |
+| `backant report` | Submit a DX/documentation feedback report (`--type dx`) |
 | `backant upgrade [--check]` | Upgrade `backant-cli` from npm and sync global agent skills |
 
 ## Standard Project Layout

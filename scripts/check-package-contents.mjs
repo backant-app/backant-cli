@@ -39,6 +39,7 @@ const requiredFiles = [
   "skills/backant/references/project-definitions.md",
   "skills/backant/references/auth-and-email.md",
   "skills/backant/references/storage.md",
+  "skills/backant/references/sdks.md",
 ];
 for (const [dep, spec] of Object.entries(packageJson.dependencies || {})) {
   if (typeof spec === "string" && spec.startsWith("file:")) {

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.40] - 2026-12-26
+
+### Added
+- Bundled `skills/backant/references/sdks.md` (`backant skill show --ref sdks` and MCP `backant_skill_read({ reference: "sdks" })`) covering `@backant-app/chat-sdk`, `@backant-app/live-sdk`, `@backant-app/auth-sdk`, and `@backant-app/flow-sdk`.
+- Documented all 4 official SDKs and missing CLI commands (`backant ui`, `types`, `use`, `projects`, `status`, `whoami`, `report`) in `README.md`.
+
 ## [0.7.39] - 2026-12-26
 
 ### Changed

@@ -93,7 +93,7 @@ export const MCP_TOOLS = [
       properties: {
         reference: {
           type: "string",
-          enum: ["main", "project-definitions", "auth-and-email", "storage"],
+          enum: ["main", "project-definitions", "auth-and-email", "storage", "sdks"],
           description: "Which bundled skill document to read (default: main).",
         },
       },

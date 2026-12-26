@@ -22,6 +22,7 @@ const TARGET_FILES = [
   "skills/backant/references/project-definitions.md",
   "skills/backant/references/auth-and-email.md",
   "skills/backant/references/storage.md",
+  "skills/backant/references/sdks.md",
 ];
 
 const FORBIDDEN_PATTERNS = [
