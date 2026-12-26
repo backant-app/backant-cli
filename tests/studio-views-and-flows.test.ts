@@ -48,6 +48,8 @@ export default function BoneViewer({ value, setValue, submit }: any) {
     assert.equal(boneView.sourceCode, tsxSource);
     assert.ok(boneView.compiledHtml.includes("Content-Security-Policy"));
     assert.ok(boneView.compiledHtml.includes("default-src 'none'"));
+    // The component is imported from a data: URL, so the policy has to allow it
+    assert.match(boneView.compiledHtml, /script-src [^;]*\bdata:/);
     assert.ok(boneView.compiledHtml.includes('<script type="importmap">'));
     assert.ok(boneView.compiledHtml.includes("https://esm.sh/react@18.3.1"));
     assert.ok(boneView.compiledHtml.includes("https://esm.sh/three@0.170.0"));

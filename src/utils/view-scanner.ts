@@ -34,7 +34,8 @@ export interface StudioViewValidationIssue {
 
 const STUDIO_VIEW_CSP = [
   "default-src 'none'",
-  "script-src 'unsafe-inline' https://esm.sh",
+  // `data:` holds the compiled component of a `.tsx` view; inline code is allowed anyway
+  "script-src 'unsafe-inline' data: https://esm.sh",
   "style-src 'unsafe-inline' https://esm.sh https://fonts.googleapis.com",
   "font-src data: https://fonts.gstatic.com https://esm.sh",
   "img-src data: blob: https: http://localhost:* http://127.0.0.1:*",

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.41] - 2026-12-26
+
+### Fixed
+- Custom `.tsx` views no longer open blank: their security policy now allows their own compiled component.
+
+### Changed
+- The agent skill lists the props a `.tsx` view gets, and says that a caller without login cannot answer a step with a custom `assignee`.
+
 ## [0.7.40] - 2026-12-26
 
 ### Added
