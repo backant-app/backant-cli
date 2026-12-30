@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.43] - 2026-12-30
+
+### Added
+- Persisted content-addressed AST security & dependency-closure bundle parity cache (`.bestudio/ast-cache.json`) across CLI invocations so single-file edits in 300+ unit projects skip redundant `ts.createSourceFile` and `esbuild` passes on untouched units.
+
 ## [0.7.42] - 2026-12-30
 
 ### Added

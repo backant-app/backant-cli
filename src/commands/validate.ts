@@ -15,9 +15,13 @@ import { scanLibFilesMap } from "../utils/lib-scanner.js";
 import { scanStudioViewsWithDiagnostics } from "../utils/view-scanner.js";
 import {
   compileSandboxUnitsBatch,
+  exportSandboxInspectionCache,
+  hydrateSandboxInspectionCache,
   sha256Hex,
   validateSandboxUnitGraph,
+  type SandboxCompileWarning,
   type SandboxUnitKind,
+  type SourceInspectionResult,
 } from "../__generated__/sandbox-compiler/index.js";
 import { isCanonical } from "../utils/format-utils.js";
 import { generateProjectTypes, runProjectTypeCheck } from "../lib/typegen.js";
@@ -2821,6 +2825,58 @@ function writeValidateCache(
   }
 }
 
+interface StoredAstAndBundleCache {
+  schema: number;
+  inspection: Record<string, SourceInspectionResult>;
+  verifiedClosures: Record<string, SandboxCompileWarning[]>;
+}
+
+const AST_CACHE_SCHEMA_VERSION = 1;
+
+function readAstAndBundleCache(projectRoot: string): StoredAstAndBundleCache | null {
+  const p = path.join(projectRoot, ".bestudio", "ast-cache.json");
+  if (!fs.existsSync(p)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(p, "utf8")) as StoredAstAndBundleCache;
+    if (
+      parsed?.schema === AST_CACHE_SCHEMA_VERSION &&
+      parsed.inspection &&
+      typeof parsed.inspection === "object"
+    ) {
+      return {
+        schema: AST_CACHE_SCHEMA_VERSION,
+        inspection: parsed.inspection,
+        verifiedClosures:
+          parsed.verifiedClosures && typeof parsed.verifiedClosures === "object"
+            ? parsed.verifiedClosures
+            : {},
+      };
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeAstAndBundleCache(
+  projectRoot: string,
+  verifiedClosures: Record<string, SandboxCompileWarning[]>
+): void {
+  const bestudioDir = path.join(projectRoot, ".bestudio");
+  if (!fs.existsSync(bestudioDir)) return;
+  try {
+    const p = path.join(bestudioDir, "ast-cache.json");
+    const payload: StoredAstAndBundleCache = {
+      schema: AST_CACHE_SCHEMA_VERSION,
+      inspection: exportSandboxInspectionCache(),
+      verifiedClosures,
+    };
+    fs.writeFileSync(p, JSON.stringify(payload), "utf8");
+  } catch {
+    // best-effort persistence
+  }
+}
+
 export function validateProject(
   projectRoot: string = process.cwd(),
   options?: ValidateOptions
@@ -2839,6 +2895,11 @@ export function validateProject(
         stats: { ...existingCache.result.stats },
       };
     }
+  }
+
+  const storedAstCache = readAstAndBundleCache(projectRoot);
+  if (storedAstCache) {
+    hydrateSandboxInspectionCache(storedAstCache.inspection);
   }
 
   const libFiles = scanLibFilesMap(projectRoot);
@@ -2916,6 +2977,7 @@ export function validateProject(
       bundleParityChecked: false,
       result: finalResult,
     });
+    writeAstAndBundleCache(projectRoot, storedAstCache?.verifiedClosures ?? {});
   }
 
   return finalResult;
@@ -3021,24 +3083,82 @@ async function runBundleParityChecks(
     collectFlowNodes(f.filePath.replace(/\\/g, "/"), f.flow?.nodes);
   }
 
-  const batch = await compileSandboxUnitsBatch(units, libFiles);
+  const storedAstCache = readAstAndBundleCache(projectRoot);
+  if (storedAstCache) {
+    hydrateSandboxInspectionCache(storedAstCache.inspection);
+  }
+  const verifiedClosures: Record<string, SandboxCompileWarning[]> = {
+    ...(storedAstCache?.verifiedClosures ?? {}),
+  };
+
+  const unitsToCompile: Array<{
+    origIndex: number;
+    closureKey?: string;
+    unit: {
+      entryPath: string;
+      entryCode: string;
+      unitKind: SandboxUnitKind;
+      wrapBareExpression: boolean;
+    };
+  }> = [];
+
   for (let i = 0; i < units.length; i++) {
-    const u = units[i];
-    const compiled = batch.results[i];
-    if (!u || !compiled) continue;
-    if (!compiled.success) {
+    const u = units[i]!;
+    const graph = validateSandboxUnitGraph({
+      entryPath: u.entryPath,
+      entryCode: u.entryCode,
+      libFiles,
+      wrapBareExpression: u.wrapBareExpression,
+    });
+    if (!graph.ok) {
       result.errors.push({
         path: u.entryPath,
-        message: compiled.error || "Sandbox bundle failed",
+        message: graph.error || "Sandbox graph validation failed",
       });
       result.valid = false;
+      continue;
     }
-    for (const w of compiled.warnings) {
-      const dup = result.warnings.some(
-        (ew) => ew.path === (w.path || u.entryPath) && ew.message === w.message
-      );
-      if (!dup) {
-        result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+    if (graph.closureKey && Object.prototype.hasOwnProperty.call(verifiedClosures, graph.closureKey)) {
+      const cachedWarnings = verifiedClosures[graph.closureKey] || [];
+      for (const w of cachedWarnings) {
+        const dup = result.warnings.some(
+          (ew) => ew.path === (w.path || u.entryPath) && ew.message === w.message
+        );
+        if (!dup) {
+          result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+        }
+      }
+      continue;
+    }
+    unitsToCompile.push({ origIndex: i, closureKey: graph.closureKey, unit: u });
+  }
+
+  if (unitsToCompile.length > 0) {
+    const batch = await compileSandboxUnitsBatch(
+      unitsToCompile.map((item) => item.unit),
+      libFiles
+    );
+    for (let k = 0; k < unitsToCompile.length; k++) {
+      const item = unitsToCompile[k]!;
+      const u = item.unit;
+      const compiled = batch.results[k];
+      if (!compiled) continue;
+      if (!compiled.success) {
+        result.errors.push({
+          path: u.entryPath,
+          message: compiled.error || "Sandbox bundle failed",
+        });
+        result.valid = false;
+      } else if (item.closureKey) {
+        verifiedClosures[item.closureKey] = compiled.warnings;
+      }
+      for (const w of compiled.warnings) {
+        const dup = result.warnings.some(
+          (ew) => ew.path === (w.path || u.entryPath) && ew.message === w.message
+        );
+        if (!dup) {
+          result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+        }
       }
     }
   }
@@ -3054,6 +3174,7 @@ async function runBundleParityChecks(
       bundleParityChecked: true,
       result,
     });
+    writeAstAndBundleCache(projectRoot, verifiedClosures);
   }
 }
 

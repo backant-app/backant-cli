@@ -74,6 +74,37 @@ export function clearSandboxCompilerCaches(): void {
   unitBundleCacheTotalBytes = 0;
 }
 
+export function hydrateSandboxInspectionCache(
+  entries: Record<string, SourceInspectionResult> | undefined | null
+): void {
+  if (!entries || typeof entries !== "object") return;
+  for (const [key, val] of Object.entries(entries)) {
+    if (
+      val &&
+      typeof val.ok === "boolean" &&
+      Array.isArray(val.runtimeSpecifiers) &&
+      Array.isArray(val.typeOnlySpecifiers)
+    ) {
+      if (inspectionCache.size >= MAX_INSPECTION_CACHE_ENTRIES) {
+        const oldestKey = inspectionCache.keys().next().value;
+        if (oldestKey !== undefined) inspectionCache.delete(oldestKey);
+      }
+      inspectionCache.set(key, val);
+    }
+  }
+}
+
+export function exportSandboxInspectionCache(): Record<
+  string,
+  SourceInspectionResult
+> {
+  const out: Record<string, SourceInspectionResult> = {};
+  for (const [key, val] of inspectionCache.entries()) {
+    out[key] = val;
+  }
+  return out;
+}
+
 function getCachedBundle(key: string): CachedBundleRecord | undefined {
   const existing = unitBundleCache.get(key);
   if (!existing) return undefined;

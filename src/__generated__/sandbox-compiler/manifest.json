@@ -1,8 +1,8 @@
 {
   "version": "0.2.0",
-  "sourceHash": "5f9e514db4d1c4657b3cba46c8b309e7dd99368ba4f66a9d0e4864861797ab09",
+  "sourceHash": "deed97cc4ae0fc112e1268fc391b8e1ed4b3216c2ec8db0a184a27c50dbb1159",
   "files": {
-    "bundler.ts": "f2c2925a8a3931140696ebc07aad7be0ba91e1ddde8922d213d96d6019edfc40",
+    "bundler.ts": "a024f4aefc760577754092061b7ba4c6acd57a9a4b465360a280e0fd35becf52",
     "domain-hash.ts": "64c0243fbc7e645704a22399daaa522da15c76757e51c70ee0f0b45d29504777",
     "export-rewriter.ts": "4311f19f432c4a3aba8800211b0a2727d714006a31e66ee1e081ab7345cbe1ba",
     "index.ts": "fc9b4ab356d996bb59e46892629aab145368058cc607c5eaa23ffa0970e7b290",
