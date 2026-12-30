@@ -14,9 +14,19 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import ts from "typescript";
+import type tsType from "typescript";
 import { normalizePosixPath } from "../__generated__/sandbox-compiler/index.js";
+
+const requireCjs = createRequire(import.meta.url);
+let cachedTsModule: typeof tsType | null = null;
+function loadTs(): typeof tsType {
+  if (!cachedTsModule) {
+    cachedTsModule = requireCjs("typescript") as typeof tsType;
+  }
+  return cachedTsModule;
+}
 
 export interface ScannedStudioView {
   name: string;
@@ -155,6 +165,7 @@ export function compileTsxStudioView(
   relPath: string,
   sourceCode: string
 ): { compiledHtml: string; diagnostics: string[] } {
+  const ts = loadTs();
   const transpiled = ts.transpileModule(sourceCode, {
     fileName: relPath,
     reportDiagnostics: true,
@@ -269,6 +280,56 @@ export function deriveViewName(relPosixPath: string): string {
   return stripped.replace(/\.(tsx|html)$/i, "");
 }
 
+interface CachedViewEntry {
+  mtimeMs: number;
+  size: number;
+  sourceCode: string;
+  compiledHtml: string;
+  hash: string;
+  diagnostics: string[];
+}
+
+interface ViewCacheFile {
+  version: string;
+  entries: Record<string, CachedViewEntry>;
+}
+
+const VIEW_CACHE_VERSION = crypto
+  .createHash("sha256")
+  .update(`${STUDIO_VIEW_CSP}\0${IMPORT_MAP_JSON}\0${HTML_BRIDGE_SCRIPT}`, "utf8")
+  .digest("hex")
+  .slice(0, 16);
+
+function getViewCachePath(projectRoot: string): string {
+  return path.join(projectRoot, ".bestudio", "view-cache.json");
+}
+
+function loadViewCache(projectRoot: string): Record<string, CachedViewEntry> {
+  const cachePath = getViewCachePath(projectRoot);
+  try {
+    if (!fs.existsSync(cachePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(cachePath, "utf8")) as ViewCacheFile;
+    if (parsed?.version !== VIEW_CACHE_VERSION || !parsed.entries || typeof parsed.entries !== "object") {
+      return {};
+    }
+    return parsed.entries;
+  } catch {
+    return {};
+  }
+}
+
+function saveViewCache(projectRoot: string, entries: Record<string, CachedViewEntry>): void {
+  const cachePath = getViewCachePath(projectRoot);
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    const tmp = `${cachePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: VIEW_CACHE_VERSION, entries }), "utf8");
+    fs.renameSync(tmp, cachePath);
+  } catch {
+    // Non-fatal cache write error
+  }
+}
+
 export function scanStudioViewsWithDiagnostics(projectRoot: string): {
   views: ScannedStudioView[];
   issues: StudioViewValidationIssue[];
@@ -281,23 +342,66 @@ export function scanStudioViewsWithDiagnostics(projectRoot: string): {
   const files: string[] = [];
   walkViewFiles(viewsDir, files);
 
+  const cachedEntries = loadViewCache(projectRoot);
+  const nextEntries: Record<string, CachedViewEntry> = {};
+  let cacheDirty = Object.keys(cachedEntries).length !== files.length;
+
   const views: ScannedStudioView[] = [];
   const issues: StudioViewValidationIssue[] = [];
 
   for (const absPath of files) {
     const rel = normalizePosixPath(path.relative(projectRoot, absPath));
-    const sourceCode = fs.readFileSync(absPath, "utf8");
+    const stat = fs.statSync(absPath);
     const sourceKind: "html" | "tsx" = rel.endsWith(".tsx") ? "tsx" : "html";
+    const name = deriveViewName(rel);
+    const cached = cachedEntries[rel];
+
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size
+    ) {
+      nextEntries[rel] = cached;
+      if (!cached.sourceCode.trim()) {
+        issues.push({ path: rel, message: "Studio view file cannot be empty" });
+        continue;
+      }
+      for (const d of cached.diagnostics) {
+        issues.push({ path: rel, message: d });
+      }
+      views.push({
+        name,
+        path: rel,
+        sourceKind,
+        sourceCode: cached.sourceCode,
+        compiledHtml: cached.compiledHtml,
+        hash: cached.hash,
+      });
+      continue;
+    }
+
+    cacheDirty = true;
+    const sourceCode = fs.readFileSync(absPath, "utf8");
     let compiledHtml = "";
+    let diagnostics: string[] = [];
 
     if (!sourceCode.trim()) {
       issues.push({ path: rel, message: "Studio view file cannot be empty" });
+      nextEntries[rel] = {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        sourceCode,
+        compiledHtml: "",
+        hash: "",
+        diagnostics: [],
+      };
       continue;
     }
 
     if (sourceKind === "tsx") {
       const compiled = compileTsxStudioView(rel, sourceCode);
-      for (const d of compiled.diagnostics) {
+      diagnostics = compiled.diagnostics;
+      for (const d of diagnostics) {
         issues.push({ path: rel, message: d });
       }
       compiledHtml = compiled.compiledHtml;
@@ -305,11 +409,19 @@ export function scanStudioViewsWithDiagnostics(projectRoot: string): {
       compiledHtml = ensureHtmlViewEnvelope(sourceCode);
     }
 
-    const name = deriveViewName(rel);
     const hash = crypto
       .createHash("sha256")
       .update(`${sourceKind}\0${sourceCode}\0${compiledHtml}`, "utf8")
       .digest("hex");
+
+    nextEntries[rel] = {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      sourceCode,
+      compiledHtml,
+      hash,
+      diagnostics,
+    };
 
     views.push({
       name,
@@ -319,6 +431,10 @@ export function scanStudioViewsWithDiagnostics(projectRoot: string): {
       compiledHtml,
       hash,
     });
+  }
+
+  if (cacheDirty) {
+    saveViewCache(projectRoot, nextEntries);
   }
 
   return { views, issues };

@@ -1,49 +1,13 @@
 import { Command } from "commander";
-import { initCommand } from "./commands/init.js";
-import { devCommand } from "./commands/dev.js";
-import { validateCommand } from "./commands/validate.js";
-import { snapshotCommand } from "./commands/snapshot.js";
-import { loginCommandDefinition } from "./commands/login.js";
-import { pushCommandDefinition } from "./commands/push.js";
-import { pullCommandDefinition } from "./commands/pull.js";
-import { formatCommandDefinition } from "./commands/format.js";
-import { dataExplorationCommand, liveDataCommand } from "./commands/data-exploration.js";
-import { logsCommand } from "./commands/logs.js";
-import { applicationAuthCommand } from "./commands/application-auth.js";
-import { secretsCommand } from "./commands/secrets.js";
-import { skillCommand } from "./commands/skill.js";
-import { whoamiCommand } from "./commands/whoami.js";
 import path from "path";
-import { statusCommand } from "./commands/status.js";
-import { generateProjectTypes } from "./lib/typegen.js";
-import { uiCommand } from "./commands/ui.js";
-import { upgradeCommand } from "./commands/upgrade.js";
-import { accountsCommand } from "./commands/accounts.js";
-import { overviewCommand } from "./commands/overview.js";
-import { useCommand } from "./commands/use.js";
-import { projectsCommand } from "./commands/projects.js";
-import { reportCommand } from "./commands/report.js";
-import { adminCommand } from "./commands/admin.js";
-import { storageCommand } from "./commands/storage.js";
-import { migrateCommand } from "./commands/migrate.js";
-import { mcpCommand } from "./commands/mcp.js";
-import { exportCommand } from "./commands/export.js";
-import { aiCommand } from "./commands/ai.js";
-import { flowsCommand } from "./commands/flows.js";
 import { getCliVersion } from "./utils/package-info.js";
 import { initUpdateNotifier } from "./utils/update-notifier.js";
-import {
-  getActiveAccount,
-  getValidSecretForAccount,
-} from "./utils/accounts-store.js";
 import {
   DEFAULT_API_URL,
   LOCAL_API_URL,
   STAGING_API_URL,
   type ConnectionTarget,
 } from "./utils/connection.js";
-import { reportCliCrash } from "./utils/error-reporter.js";
-import { autoSyncOutdatedProjectSkills } from "./utils/skill-installer.js";
 
 const cliVersion = getCliVersion();
 initUpdateNotifier(cliVersion);
@@ -79,6 +43,10 @@ async function handleFatalCliCrash(error: unknown): Promise<never> {
   try {
     const inferred = inferTargetFromArgv(process.argv);
     if (inferred.target === "cloud" || inferred.target === "staging" || inferred.target === "local") {
+      const [{ getActiveAccount, getValidSecretForAccount }, { reportCliCrash }] = await Promise.all([
+        import("./utils/accounts-store.js"),
+        import("./utils/error-reporter.js"),
+      ]);
       const account = getActiveAccount(inferred.target);
       const secret = account ? await getValidSecretForAccount(account).catch(() => null) : null;
       await reportCliCrash({
@@ -130,45 +98,76 @@ Target selection:
 Run "backant <command> --help" for command-specific options and examples.
 `);
 
-program.addCommand(initCommand);
-program.addCommand(devCommand);
-program.addCommand(validateCommand);
-program.addCommand(snapshotCommand);
-program.addCommand(loginCommandDefinition);
-program.addCommand(pushCommandDefinition);
-program.addCommand(pullCommandDefinition);
-program.addCommand(formatCommandDefinition);
-program.addCommand(dataExplorationCommand);
-program.addCommand(liveDataCommand);
-program.addCommand(logsCommand);
-program.addCommand(applicationAuthCommand);
-program.addCommand(secretsCommand);
-program.addCommand(skillCommand);
-program.addCommand(whoamiCommand);
-program.addCommand(accountsCommand);
-program.addCommand(overviewCommand);
-program.addCommand(useCommand);
-program.addCommand(projectsCommand);
-program.addCommand(statusCommand);
-program
-  .command("types")
-  .description("Generate .bestudio/backant.d.ts and tsconfig.json from project models and jobs")
-  .action(() => {
-    const res = generateProjectTypes(process.cwd());
-    console.log(
-      `✔ Generated ${path.relative(process.cwd(), res.dtsPath)} (${res.modelCount} model(s), ${res.jobCount} job(s))${res.tsconfigCreated ? " + tsconfig.json" : ""}`
-    );
-  });
-program.addCommand(uiCommand);
-program.addCommand(upgradeCommand);
-program.addCommand(reportCommand);
-program.addCommand(adminCommand);
-program.addCommand(storageCommand);
-program.addCommand(migrateCommand);
-program.addCommand(mcpCommand);
-program.addCommand(exportCommand);
-program.addCommand(aiCommand());
-program.addCommand(flowsCommand());
+type CommandLoader = () => Promise<Command | Command[]>;
+
+const COMMAND_LOADERS: Record<string, CommandLoader> = {
+  init: async () => (await import("./commands/init.js")).initCommand,
+  dev: async () => (await import("./commands/dev.js")).devCommand,
+  validate: async () => (await import("./commands/validate.js")).validateCommand,
+  snapshot: async () => (await import("./commands/snapshot.js")).snapshotCommand,
+  login: async () => (await import("./commands/login.js")).loginCommandDefinition,
+  push: async () => (await import("./commands/push.js")).pushCommandDefinition,
+  pull: async () => (await import("./commands/pull.js")).pullCommandDefinition,
+  format: async () => (await import("./commands/format.js")).formatCommandDefinition,
+  inspect: async () => (await import("./commands/data-exploration.js")).dataExplorationCommand,
+  data: async () => (await import("./commands/data-exploration.js")).liveDataCommand,
+  logs: async () => (await import("./commands/logs.js")).logsCommand,
+  auth: async () => (await import("./commands/application-auth.js")).applicationAuthCommand,
+  secrets: async () => (await import("./commands/secrets.js")).secretsCommand,
+  skill: async () => (await import("./commands/skill.js")).skillCommand,
+  whoami: async () => (await import("./commands/whoami.js")).whoamiCommand,
+  accounts: async () => (await import("./commands/accounts.js")).accountsCommand,
+  overview: async () => (await import("./commands/overview.js")).overviewCommand,
+  use: async () => (await import("./commands/use.js")).useCommand,
+  projects: async () => (await import("./commands/projects.js")).projectsCommand,
+  status: async () => (await import("./commands/status.js")).statusCommand,
+  types: async () =>
+    new Command("types")
+      .description("Generate .bestudio/backant.d.ts and tsconfig.json from project models and jobs")
+      .action(async () => {
+        const { generateProjectTypes } = await import("./lib/typegen.js");
+        const res = generateProjectTypes(process.cwd());
+        console.log(
+          `✔ Generated ${path.relative(process.cwd(), res.dtsPath)} (${res.modelCount} model(s), ${res.jobCount} job(s))${res.tsconfigCreated ? " + tsconfig.json" : ""}`
+        );
+      }),
+  ui: async () => (await import("./commands/ui.js")).uiCommand,
+  upgrade: async () => (await import("./commands/upgrade.js")).upgradeCommand,
+  report: async () => (await import("./commands/report.js")).reportCommand,
+  admin: async () => (await import("./commands/admin.js")).adminCommand,
+  storage: async () => (await import("./commands/storage.js")).storageCommand,
+  migrate: async () => (await import("./commands/migrate.js")).migrateCommand,
+  mcp: async () => (await import("./commands/mcp.js")).mcpCommand,
+  export: async () => (await import("./commands/export.js")).exportCommand,
+  ai: async () => (await import("./commands/ai.js")).aiCommand(),
+  flows: async () => (await import("./commands/flows.js")).flowsCommand(),
+};
+
+function addLoadedCommand(loaded: Command | Command[]): void {
+  if (Array.isArray(loaded)) {
+    for (const cmd of loaded) program.addCommand(cmd);
+  } else {
+    program.addCommand(loaded);
+  }
+}
+
+async function registerCommandsForArgv(argv: string[]): Promise<void> {
+  const firstArg = argv[2];
+  if (firstArg === "--version" || firstArg === "-V") {
+    return;
+  }
+  if (firstArg && !firstArg.startsWith("-") && Object.prototype.hasOwnProperty.call(COMMAND_LOADERS, firstArg)) {
+    const loaded = await COMMAND_LOADERS[firstArg]();
+    addLoadedCommand(loaded);
+    return;
+  }
+  const all = await Promise.all(Object.values(COMMAND_LOADERS).map((load) => load()));
+  for (const loaded of all) {
+    addLoadedCommand(loaded);
+  }
+}
+
+await registerCommandsForArgv(process.argv);
 
 const SKIP_AUTO_SKILL_SYNC_COMMANDS = new Set([
   "mcp",
@@ -178,7 +177,7 @@ const SKIP_AUTO_SKILL_SYNC_COMMANDS = new Set([
   "validate",
 ]);
 
-program.hook("preAction", (_thisCommand, actionCommand) => {
+program.hook("preAction", async (_thisCommand, actionCommand) => {
   if (
     process.env.BACKANT_NO_AUTO_SKILL_SYNC === "1" ||
     process.argv.includes("--json") ||
@@ -187,6 +186,7 @@ program.hook("preAction", (_thisCommand, actionCommand) => {
     return;
   }
   try {
+    const { autoSyncOutdatedProjectSkills } = await import("./utils/skill-installer.js");
     const synced = autoSyncOutdatedProjectSkills(process.cwd());
     if (synced) {
       process.stderr.write(

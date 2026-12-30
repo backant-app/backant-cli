@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.45] - 2026-12-31
+
+### Performance
+- Lazy-loaded CLI command modules in `src/index.ts` so invocations load only the active command instead of all 30 commands up front (`backant --version` `847ms` -> `124ms`).
+- Lazy-loaded `typescript` inside `view-scanner.ts` and added `mtimeMs + size` caches (`.bestudio/view-cache.json`, `.bestudio/lib-stat-cache.json`), cutting warm `backant validate` from `1.29s` to `0.70s` and `backant push` on 300+ unit projects to `0.99s` (`1.63s` wall-clock).
+
 ## [0.7.44] - 2026-12-30
 
 ### Fixed
