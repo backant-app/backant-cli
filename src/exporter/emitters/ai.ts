@@ -376,6 +376,16 @@ export function createAiService(
       const generationConfig: Record<string, any> = {};
       if (opts.temperature !== undefined) generationConfig.temperature = opts.temperature;
       if (opts.maxTokens !== undefined) generationConfig.maxOutputTokens = opts.maxTokens;
+      if (opts.thinking && (target.model.includes("2.5") || target.model.includes("3"))) {
+        const budgetMap: Record<string, number> = { none: 0, minimal: 256, low: 1024, medium: 4096, high: 16384 };
+        const thinkingBudget = budgetMap[opts.thinking];
+        if (thinkingBudget !== undefined) {
+          generationConfig.thinkingConfig = {
+            thinkingBudget,
+            ...(thinkingBudget > 0 ? { includeThoughts: true } : {}),
+          };
+        }
+      }
       if (opts.schema) {
         generationConfig.responseMimeType = "application/json";
       }
@@ -443,15 +453,24 @@ export function createAiService(
       if (opts.schema) {
         sysBlocks.push({ type: "text", text: \`Return ONLY valid JSON matching schema: \${JSON.stringify(opts.schema)}\` });
       }
+      const maxTokens = opts.maxTokens ?? 4096;
+      const anthropicThinkingRaw =
+        opts.thinking === "low" ? 1024 : opts.thinking === "medium" ? 4096 : opts.thinking === "high" ? 8192 : undefined;
+      const anthropicThinkingBudget =
+        anthropicThinkingRaw && maxTokens > 1200 ? Math.min(anthropicThinkingRaw, maxTokens - 256) : undefined;
       const res = await fetch(\`\${baseURL}/messages\`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({
           model: target.model,
-          max_tokens: opts.maxTokens ?? 4096,
+          max_tokens: maxTokens,
           ...(sysBlocks.length > 0 ? { system: sysBlocks } : {}),
           messages: aMsgs,
-          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+          ...(anthropicThinkingBudget
+            ? { thinking: { type: "enabled", budget_tokens: anthropicThinkingBudget } }
+            : opts.temperature !== undefined
+            ? { temperature: opts.temperature }
+            : {}),
         }),
         signal: opts.signal,
       });
@@ -487,19 +506,55 @@ export function createAiService(
     if (opts.schema) {
       oaMsgs.unshift({ role: "system", content: \`Respond strictly with valid JSON matching schema: \${JSON.stringify(opts.schema)}\` });
     }
-    const res = await fetch(\`\${baseURL}/chat/completions\`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: \`Bearer \${apiKey}\` },
-      body: JSON.stringify({
+    const isOpenAIReasoning =
+      target.model.startsWith("o1") ||
+      target.model.startsWith("o3") ||
+      target.model.startsWith("o4") ||
+      target.model.startsWith("gpt-5");
+    const isOSeries = target.model.startsWith("o1") || target.model.startsWith("o3") || target.model.startsWith("o4");
+    const isReasoningRejection = (txt: string) =>
+      /reasoning|thinking|mandatory|cannot be disabled|not support.*\\b(none|minimal)\\b|invalid.*\\b(effort|none|minimal)\\b/i.test(txt);
+    let currentEffort: string | undefined =
+      target.provider === "openrouter"
+        ? opts.thinking
+        : isOpenAIReasoning && opts.thinking
+        ? isOSeries && (opts.thinking === "none" || opts.thinking === "minimal")
+          ? "low"
+          : opts.thinking
+        : undefined;
+    let res: Response;
+    let errText = "";
+    while (true) {
+      const reqBody: Record<string, any> = {
         model: target.model,
         messages: oaMsgs,
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         ...(opts.maxTokens !== undefined ? { max_tokens: opts.maxTokens } : {}),
         ...(opts.schema ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: opts.signal,
-    });
-    if (!res.ok) throw new Error(\`\${target.provider} error (\${res.status}): \${await res.text()}\`);
+      };
+      if (target.provider === "qwen" && opts.thinking !== undefined) {
+        reqBody.enable_thinking = opts.thinking !== "none";
+      } else if (target.provider === "openrouter" && currentEffort) {
+        reqBody.reasoning = { effort: currentEffort };
+      } else if (isOpenAIReasoning && currentEffort) {
+        reqBody.reasoning_effort = currentEffort;
+      }
+      res = await fetch(\`\${baseURL}/chat/completions\`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: \`Bearer \${apiKey}\` },
+        body: JSON.stringify(reqBody),
+        signal: opts.signal,
+      });
+      if (res.ok) break;
+      errText = await res.text().catch(() => "");
+      const nextEffort = currentEffort === "none" ? "minimal" : currentEffort === "minimal" ? "low" : undefined;
+      if (res.status === 400 && nextEffort && isReasoningRejection(errText)) {
+        currentEffort = nextEffort;
+        continue;
+      }
+      break;
+    }
+    if (!res.ok) throw new Error(\`\${target.provider} error (\${res.status}): \${errText}\`);
     const data = (await res.json()) as any;
     const text = data?.choices?.[0]?.message?.content || "";
     const u = data?.usage || {};

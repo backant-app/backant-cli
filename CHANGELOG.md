@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.44] - 2026-12-30
+
+### Fixed
+- `backant export` (`src/lib/ai.ts`) now forwards `thinking` levels across Gemini 2.5/3 (`thinkingConfig`), Anthropic (`thinking.budget_tokens`), Qwen (`enable_thinking`), OpenRouter (`reasoning: { effort }`), and OpenAI `o`-series/`gpt-5*` (`reasoning_effort`), with deterministic HTTP `400` mandatory-reasoning downgrade (`none` -> `minimal` -> `low`) instead of dropping `thinking: "none"` to unbounded default thinking.
+
 ## [0.7.43] - 2026-12-30
 
 ### Added

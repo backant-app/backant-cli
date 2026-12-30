@@ -145,6 +145,55 @@ export default async function (ctx) {
     }
   });
 
+  it("exports OpenRouter reasoning.effort mapping with mandatory-reasoning downgrade", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-ai-reasoning-"));
+    const savedFetch = globalThis.fetch;
+    const savedEnv = { ...process.env };
+    try {
+      fs.writeFileSync(path.join(tmpDir, "package.json"), '{"type":"module"}');
+      for (const file of emitAiService({ services: ["ai"] } as any)) {
+        const { outputText, diagnostics } = ts.transpileModule(file.content, {
+          reportDiagnostics: true,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        });
+        assert.deepEqual(diagnostics, [], file.path);
+        fs.writeFileSync(path.join(tmpDir, path.basename(file.path).replace(/\.ts$/, ".js")), outputText);
+      }
+      const { createAiService } = await import(pathToFileURL(path.join(tmpDir, "ai.js")).href);
+      const bodies: any[] = [];
+      globalThis.fetch = (async (_url: any, init: any) => {
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        if (body.reasoning?.effort === "none") {
+          return new Response("Reasoning is mandatory and cannot be disabled", { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "ok" } }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }) as any;
+      process.env.OPENROUTER_API_KEY = "or-key";
+      const ai = createAiService();
+      const out = await ai.generateText({
+        model: "openrouter/minimax/minimax-m3.1-flash",
+        prompt: "hi",
+        thinking: "none",
+      });
+      assert.equal(out.text, "ok");
+      assert.deepEqual(
+        bodies.map((b) => b.reasoning),
+        [{ effort: "none" }, { effort: "minimal" }]
+      );
+    } finally {
+      globalThis.fetch = savedFetch;
+      process.env = savedEnv;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("generates .bestudio/backant.d.ts with InferJsonSchema typing for generateObject and ctx.step", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "backant-ai-types-"));
     try {
