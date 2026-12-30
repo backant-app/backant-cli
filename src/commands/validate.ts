@@ -14,11 +14,11 @@ import { scanFlowsDetailed } from "../utils/flow-scanner.js";
 import { scanLibFilesMap } from "../utils/lib-scanner.js";
 import { scanStudioViewsWithDiagnostics } from "../utils/view-scanner.js";
 import {
-  compileSandboxUnit,
-  mapWithConcurrency,
+  compileSandboxUnitsBatch,
+  sha256Hex,
   validateSandboxUnitGraph,
   type SandboxUnitKind,
-} from "@backant-app/sandbox-compiler";
+} from "../__generated__/sandbox-compiler/index.js";
 import { isCanonical } from "../utils/format-utils.js";
 import { generateProjectTypes, runProjectTypeCheck } from "../lib/typegen.js";
 import { getProjectSkillVersionInfo } from "../utils/skill-installer.js";
@@ -2713,10 +2713,134 @@ function validateFlows(
   }
 }
 
+const VALIDATE_CACHE_SCHEMA_VERSION = 1;
+const VALIDATE_WATCH_DIRS = [
+  "routes",
+  "jobs",
+  "models",
+  "flows",
+  "services",
+  "assets",
+  "lib",
+  "views",
+] as const;
+
+interface StoredValidateCache {
+  schema: number;
+  contractVersion: number;
+  treeHash: string;
+  includesTypeScript: boolean;
+  bundleParityChecked: boolean;
+  result: ValidationResult;
+}
+
+function computeProjectValidationTreeHash(projectRoot: string): string {
+  const entries: Array<[string, Buffer]> = [];
+  const rootFiles = [
+    "backant.config.json",
+    "bestudio.config.json",
+    "tsconfig.json",
+  ];
+  for (const rf of rootFiles) {
+    const full = path.join(projectRoot, rf);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      entries.push([rf, fs.readFileSync(full)]);
+    }
+  }
+
+  const walk = (dir: string) => {
+    let dirents: fs.Dirent[];
+    try {
+      dirents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    dirents.sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of dirents) {
+      if (d.name === "node_modules" || d.name === ".git" || d.name === ".bestudio") {
+        continue;
+      }
+      const full = path.join(dir, d.name);
+      if (d.isDirectory()) {
+        walk(full);
+      } else if (d.isFile()) {
+        const rel = path.relative(projectRoot, full).replace(/\\/g, "/");
+        entries.push([rel, fs.readFileSync(full)]);
+      }
+    }
+  };
+
+  for (const sub of VALIDATE_WATCH_DIRS) {
+    const subDir = path.join(projectRoot, sub);
+    if (fs.existsSync(subDir)) {
+      walk(subDir);
+    }
+  }
+
+  entries.sort((a, b) => a[0].localeCompare(b[0]));
+  const chunks: string[] = [
+    `schema=${VALIDATE_CACHE_SCHEMA_VERSION}|v2=${CONTRACT_V2_SCHEMA_VERSION}`,
+  ];
+  for (const [rel, buf] of entries) {
+    chunks.push(`${rel}:${sha256Hex(buf.toString("utf8"))}`);
+  }
+  return sha256Hex(chunks.join("\n"));
+}
+
+function readValidateCache(projectRoot: string): StoredValidateCache | null {
+  const cachePath = path.join(projectRoot, ".bestudio", "validate-cache.json");
+  if (!fs.existsSync(cachePath)) return null;
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(cachePath, "utf8")
+    ) as StoredValidateCache;
+    if (
+      parsed?.schema === VALIDATE_CACHE_SCHEMA_VERSION &&
+      parsed?.contractVersion === CONTRACT_V2_SCHEMA_VERSION &&
+      parsed?.result?.valid === true
+    ) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeValidateCache(
+  projectRoot: string,
+  payload: StoredValidateCache
+): void {
+  const bestudioDir = path.join(projectRoot, ".bestudio");
+  if (!fs.existsSync(bestudioDir)) return;
+  try {
+    const cachePath = path.join(bestudioDir, "validate-cache.json");
+    fs.writeFileSync(cachePath, JSON.stringify(payload), "utf8");
+  } catch {
+    // best-effort cache persistence
+  }
+}
+
 export function validateProject(
   projectRoot: string = process.cwd(),
   options?: ValidateOptions
 ): ValidationResult {
+  const wantsTypeScript = !options?.skipTypeScript;
+  const existingCache = readValidateCache(projectRoot);
+  let treeHash: string | null = null;
+
+  if (existingCache && (!wantsTypeScript || existingCache.includesTypeScript)) {
+    treeHash = computeProjectValidationTreeHash(projectRoot);
+    if (existingCache.treeHash === treeHash) {
+      return {
+        valid: true,
+        errors: [],
+        warnings: existingCache.result.warnings.map((w) => ({ ...w })),
+        stats: { ...existingCache.result.stats },
+      };
+    }
+  }
+
   const libFiles = scanLibFilesMap(projectRoot);
   const ctx = createValidationContext(projectRoot, libFiles);
   const configPath = resolveProjectConfigPath(projectRoot);
@@ -2770,17 +2894,31 @@ export function validateProject(
     addError(ctx, issue.path, issue.message);
   }
 
-  // 8. TypeScript validation (light check - warning if tsc not available)
-  if (!options?.skipTypeScript) {
+  // 8. TypeScript validation (incremental via .bestudio/tsbuildinfo.json)
+  if (wantsTypeScript) {
     validateTypeScript(projectRoot, ctx);
   }
 
-  return {
+  const finalResult: ValidationResult = {
     valid: ctx.errors.length === 0,
     errors: ctx.errors,
     warnings: ctx.warnings,
     stats: ctx.stats,
   };
+
+  if (finalResult.valid && fs.existsSync(path.join(projectRoot, ".bestudio"))) {
+    const computedHash = treeHash ?? computeProjectValidationTreeHash(projectRoot);
+    writeValidateCache(projectRoot, {
+      schema: VALIDATE_CACHE_SCHEMA_VERSION,
+      contractVersion: CONTRACT_V2_SCHEMA_VERSION,
+      treeHash: computedHash,
+      includesTypeScript: wantsTypeScript,
+      bundleParityChecked: false,
+      result: finalResult,
+    });
+  }
+
+  return finalResult;
 }
 
 export const validateCommand = new Command("validate")
@@ -2802,8 +2940,26 @@ async function runBundleParityChecks(
   projectRoot: string,
   result: ValidationResult
 ): Promise<void> {
+  const existingCache = readValidateCache(projectRoot);
+  const currentTreeHash = existingCache
+    ? computeProjectValidationTreeHash(projectRoot)
+    : null;
+  if (
+    existingCache &&
+    currentTreeHash &&
+    existingCache.treeHash === currentTreeHash &&
+    existingCache.bundleParityChecked
+  ) {
+    return;
+  }
+
   const libFiles = scanLibFilesMap(projectRoot);
-  const units: Array<{ entryPath: string; entryCode: string; unitKind: SandboxUnitKind }> = [];
+  const units: Array<{
+    entryPath: string;
+    entryCode: string;
+    unitKind: SandboxUnitKind;
+    wrapBareExpression: boolean;
+  }> = [];
 
   const routesDir = path.join(projectRoot, "routes");
   if (fs.existsSync(routesDir)) {
@@ -2816,6 +2972,7 @@ async function runBundleParityChecks(
             entryPath: path.relative(projectRoot, full).replace(/\\/g, "/"),
             entryCode: fs.readFileSync(full, "utf8"),
             unitKind: "route",
+            wrapBareExpression: true,
           });
         }
       }
@@ -2828,11 +2985,15 @@ async function runBundleParityChecks(
       entryPath: job.filePath.replace(/\\/g, "/"),
       entryCode: job.code,
       unitKind: "job",
+      wrapBareExpression: true,
     });
   }
 
   const flowRes = scanFlowsDetailed(projectRoot);
-  const collectFlowNodes = (flowPath: string, nodesObj: Record<string, any> | undefined) => {
+  const collectFlowNodes = (
+    flowPath: string,
+    nodesObj: Record<string, any> | undefined
+  ) => {
     if (!nodesObj || typeof nodesObj !== "object") return;
     for (const n of Object.values(nodesObj)) {
       if (!n || typeof n !== "object") continue;
@@ -2841,6 +3002,7 @@ async function runBundleParityChecks(
           entryPath: flowPath,
           entryCode: n.code,
           unitKind: "flow",
+          wrapBareExpression: true,
         });
       }
       if (n.body?.nodes) collectFlowNodes(flowPath, n.body.nodes);
@@ -2859,19 +3021,10 @@ async function runBundleParityChecks(
     collectFlowNodes(f.filePath.replace(/\\/g, "/"), f.flow?.nodes);
   }
 
-  const BUNDLE_PARITY_CONCURRENCY = 6;
-  const compiledUnits = await mapWithConcurrency(units, BUNDLE_PARITY_CONCURRENCY, (u) =>
-    compileSandboxUnit({
-      entryPath: u.entryPath,
-      entryCode: u.entryCode,
-      libFiles,
-      unitKind: u.unitKind,
-      wrapBareExpression: true,
-    })
-  );
+  const batch = await compileSandboxUnitsBatch(units, libFiles);
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
-    const compiled = compiledUnits[i];
+    const compiled = batch.results[i];
     if (!u || !compiled) continue;
     if (!compiled.success) {
       result.errors.push({
@@ -2881,8 +3034,26 @@ async function runBundleParityChecks(
       result.valid = false;
     }
     for (const w of compiled.warnings) {
-      result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+      const dup = result.warnings.some(
+        (ew) => ew.path === (w.path || u.entryPath) && ew.message === w.message
+      );
+      if (!dup) {
+        result.warnings.push({ path: w.path || u.entryPath, message: w.message });
+      }
     }
+  }
+
+  if (result.valid && fs.existsSync(path.join(projectRoot, ".bestudio"))) {
+    const hashToSave =
+      currentTreeHash ?? computeProjectValidationTreeHash(projectRoot);
+    writeValidateCache(projectRoot, {
+      schema: VALIDATE_CACHE_SCHEMA_VERSION,
+      contractVersion: CONTRACT_V2_SCHEMA_VERSION,
+      treeHash: hashToSave,
+      includesTypeScript: existingCache?.includesTypeScript ?? true,
+      bundleParityChecked: true,
+      result,
+    });
   }
 }
 

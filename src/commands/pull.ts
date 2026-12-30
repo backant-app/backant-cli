@@ -230,10 +230,17 @@ export async function pullCommand(
       );
 
       if (
-        (dom === "routes" || dom === "actions" || dom === "jobs" || dom === "models") &&
+        (dom === "routes" ||
+          dom === "actions" ||
+          dom === "jobs" ||
+          dom === "models" ||
+          dom === "flows" ||
+          dom === "lib" ||
+          dom === "views" ||
+          dom === "applicationAuth") &&
         result.currentHash
       ) {
-        pulledHashes[dom] = result.currentHash;
+        (pulledHashes as any)[dom] = result.currentHash;
       }
       if (result.algorithmHash) {
         pulledHashes.algorithm = result.algorithmHash;
@@ -251,7 +258,7 @@ export async function pullCommand(
           : { [dom]: result.snapshot }),
         hashes: {
           ...((existingSnapshot as any).env === resolvedEnv ? existingSnapshot.hashes : undefined),
-          ...(dom !== "flows" && result.currentHash ? { [dom]: result.currentHash } : {}),
+          ...(result.currentHash ? { [dom]: result.currentHash } : {}),
           algorithm: result.algorithmHash,
         },
       };

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import http from "http";
+import zlib from "zlib";
 
 export interface RecordedRequest {
   method: string;
@@ -205,7 +206,18 @@ export async function startMockServer(
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", async () => {
-      const bodyText = Buffer.concat(chunks).toString("utf-8");
+      let rawBuf = Buffer.concat(chunks);
+      if (
+        (req.headers["content-encoding"] || "").toLowerCase() === "gzip" &&
+        rawBuf.length > 0
+      ) {
+        try {
+          rawBuf = zlib.gunzipSync(rawBuf);
+        } catch {
+          // keep raw buffer if malformed in negative test
+        }
+      }
+      const bodyText = rawBuf.toString("utf-8");
       let bodyJson: any = undefined;
       if (bodyText.trim().length > 0) {
         try {

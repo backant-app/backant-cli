@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import fs from "fs";
 import path from "path";
+import { performance } from "node:perf_hooks";
+import zlib from "node:zlib";
 import { scanJobs } from "../utils/job-scanner.js";
 import { scanServices, ServicesConfig } from "../utils/services-scanner.js";
 import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
@@ -12,6 +14,14 @@ import { generateLiveModels } from "../utils/live-models-generator.js";
 import {
   calculateDomainHash,
   calculateAlgorithmHash,
+  calculateEmptyDomainHash,
+  calculateFlowsCanonicalHash,
+  calculateJsonConfigHash,
+  calculateModelsFingerprint,
+  calculateRoutesFingerprint,
+  computeLibManifestHash,
+  computeViewsManifestHash,
+  type AllDomainHashes,
 } from "../utils/hash-utils.js";
 import {
   canonicalizeWorkspace,
@@ -32,6 +42,7 @@ import {
   readProjectTargets,
   registerLocalProject,
   writeProjectTargetLink,
+  type TargetHashes,
 } from "../utils/project-registry.js";
 import { handleApiErrorResponse, type BackantApiError } from "../utils/api-client.js";
 import { ensureEnvironmentSecrets, getRequiredEmailSecrets } from "../utils/secret-ensure.js";
@@ -208,6 +219,8 @@ export interface PushSnapshot {
 export interface PushResult {
   success?: boolean;
   hash?: string;
+  fingerprint?: string;
+  unchanged?: boolean;
   conflict?: boolean;
   currentHash?: string;
   reason?: string;
@@ -217,9 +230,12 @@ export interface PushResult {
 
 interface BackendApiResponse {
   success: boolean;
+  noop?: boolean;
   data?: {
     serverId: string;
     version: number;
+    noop?: boolean;
+    mutatedDomains?: string[];
   };
   error?: string;
   results?: {
@@ -234,6 +250,34 @@ interface BackendApiResponse {
     views?: PushResult;
     applicationAuth?: PushResult;
   };
+}
+
+interface PreflightStatusResponse {
+  exists: boolean;
+  serverId?: string;
+  env: PushEnv;
+  version: number;
+  algorithmHash: string;
+  hashes: AllDomainHashes | null;
+  counts?: {
+    routes: number;
+    actions: number;
+    jobs: number;
+    models: number;
+    flows: number;
+    lib: number;
+    views: number;
+    hasServices: boolean;
+    hasAssets: boolean;
+    hasApplicationAuth: boolean;
+  };
+}
+
+export interface PushTransportOptions {
+  includedDomains?: Set<string>;
+  includeApplicationAuth?: boolean;
+  clientHashes?: TargetHashes;
+  disableGzip?: boolean;
 }
 
 export type PushEnv = "dev" | "staging" | "prod";
@@ -554,105 +598,280 @@ function loadSnapshotFile(projectRoot: string): any | null {
   }
 }
 
+const GZIP_BODY_THRESHOLD_BYTES = 64 * 1024;
+
+function computeLocalSnapshotHashes(
+  snapshot: PushSnapshot,
+  algorithmHash: string
+): Required<Omit<TargetHashes, "applicationAuth">> {
+  return {
+    routes: calculateDomainHash("routes", snapshot.routes || []),
+    routesFingerprint: calculateRoutesFingerprint(snapshot.routes || []),
+    actions: snapshot.actions
+      ? calculateDomainHash("actions", snapshot.actions)
+      : calculateEmptyDomainHash(),
+    jobs: snapshot.jobs
+      ? calculateDomainHash("jobs", snapshot.jobs)
+      : calculateEmptyDomainHash(),
+    models: snapshot.models
+      ? calculateDomainHash("models", snapshot.models)
+      : calculateEmptyDomainHash(),
+    modelsFingerprint: calculateModelsFingerprint(snapshot.models || []),
+    flows: calculateFlowsCanonicalHash(snapshot.flows || []),
+    lib: computeLibManifestHash(snapshot.lib || []),
+    views: computeViewsManifestHash(snapshot.views || []),
+    services: calculateJsonConfigHash(snapshot.services),
+    assets: calculateJsonConfigHash(snapshot.assets),
+    applicationAuthLocal: calculateJsonConfigHash(snapshot.applicationAuth),
+    algorithm: algorithmHash,
+  };
+}
+
+async function fetchSnapshotStatus(
+  apiUrl: string,
+  accessToken: string,
+  projectName: string,
+  env: PushEnv,
+  serverId?: string
+): Promise<PreflightStatusResponse | null> {
+  const base = apiUrl.replace(/\/+$/, "");
+  const params = new URLSearchParams({
+    project: projectName,
+    env,
+    ...(serverId ? { serverId } : {}),
+  });
+  const url = `${base}/system/snapshot/status?${params.toString()}`;
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as {
+      success?: boolean;
+      data?: PreflightStatusResponse;
+    };
+    if (!body?.success || !body.data) return null;
+    if (body.data.exists === false) {
+      return body.data;
+    }
+    if (
+      body.data.exists === true &&
+      body.data.hashes &&
+      typeof body.data.hashes.routes === "string" &&
+      body.data.algorithmHash === calculateAlgorithmHash()
+    ) {
+      return body.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function pushSnapshot(
   apiUrl: string,
   accessToken: string,
   snapshot: PushSnapshot,
   algorithmHash: string,
-  lastKnownHashes: {
-    routes?: string;
-    actions?: string;
-    jobs?: string;
-    models?: string;
-    lib?: string;
-    views?: string;
-  },
-  env: PushEnv = "dev"
+  lastKnownHashes: TargetHashes,
+  env: PushEnv = "dev",
+  transportOptions?: PushTransportOptions
 ): Promise<BackendApiResponse["results"]> {
   assertValidEnv(env);
   const url = `${apiUrl.replace(/\/+$/, "")}/system/snapshot/push`;
+  const included = transportOptions?.includedDomains;
+  const clientHashes = transportOptions?.clientHashes;
+  const includeAppAuth =
+    transportOptions?.includeApplicationAuth !== undefined
+      ? transportOptions.includeApplicationAuth
+      : Boolean(snapshot.applicationAuth);
+
+  const shouldInclude = (domain: string, defaultCondition: boolean): boolean => {
+    if (included) {
+      return included.has(domain);
+    }
+    return defaultCondition;
+  };
 
   // Build domain-based push request
   const pushRequest: any = {
     snapshot: {
       project: snapshot.project,
-      ...(snapshot.applicationAuth && { applicationAuth: snapshot.applicationAuth }),
+      ...(includeAppAuth &&
+        snapshot.applicationAuth && {
+          applicationAuth: snapshot.applicationAuth,
+        }),
     },
     domains: {},
     algorithmHash,
     env,
   };
 
+  if (
+    includeAppAuth &&
+    snapshot.applicationAuth &&
+    lastKnownHashes.applicationAuth
+  ) {
+    pushRequest.domains.applicationAuth = {
+      lastKnownHash: lastKnownHashes.applicationAuth,
+    };
+  }
+
   // Add routes domain
-  if (snapshot.routes && snapshot.routes.length > 0) {
+  if (
+    shouldInclude(
+      "routes",
+      Boolean((snapshot.routes && snapshot.routes.length > 0) || lastKnownHashes.routes)
+    )
+  ) {
     pushRequest.domains.routes = {
-      snapshot: snapshot.routes,
+      snapshot: snapshot.routes || [],
       ...(lastKnownHashes.routes && { lastKnownHash: lastKnownHashes.routes }),
+      ...(lastKnownHashes.routesFingerprint && {
+        lastKnownFingerprint: lastKnownHashes.routesFingerprint,
+      }),
+      ...(clientHashes?.routes && { clientHash: clientHashes.routes }),
     };
   }
 
   // Add actions domain
-  if (snapshot.actions && snapshot.actions.length > 0) {
+  if (
+    shouldInclude(
+      "actions",
+      Boolean(
+        (snapshot.actions && snapshot.actions.length > 0) ||
+          lastKnownHashes.actions
+      )
+    )
+  ) {
     pushRequest.domains.actions = {
-      snapshot: snapshot.actions,
+      snapshot: snapshot.actions || [],
       ...(lastKnownHashes.actions && {
         lastKnownHash: lastKnownHashes.actions,
       }),
+      ...(clientHashes?.actions && { clientHash: clientHashes.actions }),
     };
   }
 
   // Add jobs domain
-  if (snapshot.jobs && snapshot.jobs.length > 0) {
+  if (
+    shouldInclude(
+      "jobs",
+      Boolean((snapshot.jobs && snapshot.jobs.length > 0) || lastKnownHashes.jobs)
+    )
+  ) {
     pushRequest.domains.jobs = {
-      snapshot: snapshot.jobs,
+      snapshot: snapshot.jobs || [],
       ...(lastKnownHashes.jobs && { lastKnownHash: lastKnownHashes.jobs }),
+      ...(clientHashes?.jobs && { clientHash: clientHashes.jobs }),
     };
   }
 
   // Add models domain
-  if (snapshot.models && snapshot.models.length > 0) {
+  if (
+    shouldInclude(
+      "models",
+      Boolean(
+        (snapshot.models && snapshot.models.length > 0) || lastKnownHashes.models
+      )
+    )
+  ) {
     pushRequest.domains.models = {
-      snapshot: snapshot.models,
+      snapshot: snapshot.models || [],
       ...(lastKnownHashes.models && { lastKnownHash: lastKnownHashes.models }),
+      ...(lastKnownHashes.modelsFingerprint && {
+        lastKnownFingerprint: lastKnownHashes.modelsFingerprint,
+      }),
+      ...(clientHashes?.models && { clientHash: clientHashes.models }),
     };
   }
 
   // Add flows domain
-  if (snapshot.flows && snapshot.flows.length > 0) {
+  if (
+    shouldInclude(
+      "flows",
+      Boolean(
+        (snapshot.flows && snapshot.flows.length > 0) || lastKnownHashes.flows
+      )
+    )
+  ) {
     pushRequest.domains.flows = {
-      snapshot: snapshot.flows,
+      snapshot: snapshot.flows || [],
+      ...(lastKnownHashes.flows && { lastKnownHash: lastKnownHashes.flows }),
+      ...(clientHashes?.flows && { clientHash: clientHashes.flows }),
     };
   }
 
   // Add services domain
-  if (snapshot.services && Object.keys(snapshot.services).length > 0) {
+  if (
+    shouldInclude(
+      "services",
+      Boolean(snapshot.services && Object.keys(snapshot.services).length > 0)
+    ) &&
+    snapshot.services
+  ) {
     pushRequest.domains.services = {
       snapshot: snapshot.services,
+      ...(clientHashes?.services && { clientHash: clientHashes.services }),
     };
   }
 
   // Add assets domain
-  if (snapshot.assets && Object.keys(snapshot.assets).length > 0) {
+  if (
+    shouldInclude(
+      "assets",
+      Boolean(snapshot.assets && Object.keys(snapshot.assets).length > 0)
+    ) &&
+    snapshot.assets
+  ) {
     pushRequest.domains.assets = {
       snapshot: snapshot.assets,
+      ...(clientHashes?.assets && { clientHash: clientHashes.assets }),
     };
   }
 
-  // Add lib domain (always send if libFiles exist or if previously tracked in lastKnownHashes.lib so deletions sync)
-  if ((snapshot.lib && snapshot.lib.length > 0) || lastKnownHashes.lib) {
+  // Add lib domain
+  if (
+    shouldInclude(
+      "lib",
+      Boolean((snapshot.lib && snapshot.lib.length > 0) || lastKnownHashes.lib)
+    )
+  ) {
     pushRequest.domains.lib = {
       snapshot: snapshot.lib || [],
       ...(lastKnownHashes.lib && { lastKnownHash: lastKnownHashes.lib }),
+      ...(clientHashes?.lib && { clientHash: clientHashes.lib }),
     };
   }
 
   // Add views domain (`views/**/*.{html,tsx}` — sync additions, updates, and deletions)
-  if ((snapshot.views && snapshot.views.length > 0) || lastKnownHashes.views) {
+  if (
+    shouldInclude(
+      "views",
+      Boolean(
+        (snapshot.views && snapshot.views.length > 0) || lastKnownHashes.views
+      )
+    )
+  ) {
     pushRequest.domains.views = {
       snapshot: snapshot.views || [],
       ...(lastKnownHashes.views && { lastKnownHash: lastKnownHashes.views }),
+      ...(clientHashes?.views && { clientHash: clientHashes.views }),
     };
   }
+
+  const rawJson = JSON.stringify(pushRequest);
+  const rawBytes = Buffer.byteLength(rawJson, "utf8");
+  const useGzip =
+    !transportOptions?.disableGzip && rawBytes > GZIP_BODY_THRESHOLD_BYTES;
+  const requestBody: string | Uint8Array = useGzip
+    ? new Uint8Array(zlib.gzipSync(Buffer.from(rawJson, "utf8")))
+    : rawJson;
 
   let response: Response;
   try {
@@ -661,8 +880,9 @@ export async function pushSnapshot(
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
+        ...(useGzip ? { "Content-Encoding": "gzip" } : {}),
       },
-      body: JSON.stringify(pushRequest),
+      body: requestBody as any,
     });
   } catch (error: any) {
     throw new Error(
@@ -747,6 +967,8 @@ export async function pushCommand(
     process.exit(1);
   }
 
+  const pushTotalStartMs = performance.now();
+
   // Display Deployment Target banner so humans & AI agents always see exact destination
   const accountDisplay = connection.accountLabel
     ? `${connection.accountLabel}${connection.email ? ` (${connection.email})` : ""}`
@@ -758,53 +980,7 @@ export async function pushCommand(
   console.log(`  Environment: ${resolvedEnv}`);
   console.log("");
 
-  // 3. Canonical format check (unless --force)
-  if (!options.force) {
-    const { isCanonical } = await import("../utils/format-utils.js");
-    const routesCanonical = isCanonical("routes", projectRoot);
-    const jobsCanonical = isCanonical("jobs", projectRoot);
-    const modelsCanonical = isCanonical("models", projectRoot);
-
-    if (!routesCanonical || !jobsCanonical || !modelsCanonical) {
-      // For now, canonical check is basic - format system can be enhanced
-    }
-  }
-
-  // 4. Run validation (skippable when `backant validate` already ran)
-  if (options.skipValidate) {
-    console.log("⏭ Skipping local validation (--skip-validate)");
-  } else {
-    console.log("🔍 Validating project...");
-    const isValid = runValidate(
-      projectRoot,
-      deps?.validateProject ?? validateProject
-    );
-    if (!isValid) {
-      console.error("✖ Validation failed. Fix errors before push.");
-      process.exit(1);
-    }
-  }
-
-  // 5. Generate snapshot
-  console.log("📦 Generating snapshot...");
-  const snapshot = generatePushSnapshot(projectRoot, config);
-
-  // 6. Calculate hashes
-  const algorithmHash = calculateAlgorithmHash();
-
-  // Calculate domain hashes for current snapshot
-  const routesHash = calculateDomainHash("routes", snapshot.routes);
-  const actionsHash = snapshot.actions
-    ? calculateDomainHash("actions", snapshot.actions)
-    : undefined;
-  const jobsHash = snapshot.jobs
-    ? calculateDomainHash("jobs", snapshot.jobs)
-    : undefined;
-  const modelsHash = snapshot.models
-    ? calculateDomainHash("models", snapshot.models)
-    : undefined;
-
-  // 7. Load last known hashes (scoped by target + env to avoid cross-env/cross-target conflicts)
+  // Load saved target/env state upfront so preflight & hash comparison run in parallel with local snapshot scan
   const snapshotFile = loadSnapshotFile(projectRoot);
   const targetLink = readProjectTargets(projectRoot)[connection.target];
   const targetSavedHashes = getTargetEnvHashes(
@@ -815,53 +991,374 @@ export async function pushCommand(
   const snapshotEnvMatches = (snapshotFile as any)?.env
     ? (snapshotFile as any).env === resolvedEnv
     : resolvedEnv === "dev";
-  const sourceHashes =
+  const sourceHashes: TargetHashes | undefined =
     targetSavedHashes ||
     (!targetLink && snapshotEnvMatches ? snapshotFile?.hashes : undefined);
-  const lastKnownHashes: {
-    routes?: string;
-    actions?: string;
-    jobs?: string;
-    models?: string;
-    lib?: string;
-    views?: string;
-  } = {};
 
+  const knownServerId =
+    targetLink?.envs?.[resolvedEnv]?.serverId ||
+    targetLink?.serverId ||
+    snapshotFile?.serverId;
+
+  // 4. Generate snapshot + run lightweight server preflight hash handshake in parallel
+  console.log("📦 Scanning project & checking remote status...");
+  const scanStartMs = performance.now();
+  const [snapshot, preflight] = await Promise.all([
+    Promise.resolve().then(() => generatePushSnapshot(projectRoot, config)),
+    !options.force && !deps?.pushSnapshot
+      ? fetchSnapshotStatus(
+          apiUrl,
+          accessToken,
+          config.name,
+          resolvedEnv,
+          knownServerId
+        )
+      : Promise.resolve(null),
+  ]);
+  const scanMs = Math.round(performance.now() - scanStartMs);
+
+  const algorithmHash = calculateAlgorithmHash();
+  const localHashes = computeLocalSnapshotHashes(snapshot, algorithmHash);
+
+  const lastKnownHashes: TargetHashes = {};
   if (sourceHashes) {
-    if (sourceHashes.routes) {
-      lastKnownHashes.routes = sourceHashes.routes;
-    }
-    if (sourceHashes.actions) {
-      lastKnownHashes.actions = sourceHashes.actions;
-    }
-    if (sourceHashes.jobs) {
-      lastKnownHashes.jobs = sourceHashes.jobs;
-    }
-    if (sourceHashes.models) {
-      lastKnownHashes.models = sourceHashes.models;
-    }
-    if (sourceHashes.lib) {
-      lastKnownHashes.lib = sourceHashes.lib;
-    }
-    if (sourceHashes.views) {
-      lastKnownHashes.views = sourceHashes.views;
+    for (const k of [
+      "routes",
+      "routesFingerprint",
+      "actions",
+      "jobs",
+      "models",
+      "modelsFingerprint",
+      "flows",
+      "lib",
+      "views",
+      "services",
+      "assets",
+      "applicationAuth",
+      "applicationAuthLocal",
+    ] as const) {
+      if (sourceHashes[k]) {
+        lastKnownHashes[k] = sourceHashes[k];
+      }
     }
   }
 
-  // 8. Push to backend
-  console.log("🚀 Pushing to BE Studio...");
-  try {
-    const pushFn = deps?.pushSnapshot ?? pushSnapshot;
-    const results = await pushFn(
-      apiUrl,
-      accessToken,
-      snapshot,
-      algorithmHash,
-      lastKnownHashes,
-      resolvedEnv
+  // Compare local hashes against LIVE server hashes (never trust local targets.json alone!)
+  let changedDomains: Set<string> | undefined;
+  let appAuthChanged = Boolean(snapshot.applicationAuth);
+  if (preflight?.exists === true && preflight.hashes) {
+    const serverHashes = preflight.hashes;
+    changedDomains = new Set<string>();
+
+    if (
+      localHashes.routes !== serverHashes.routes ||
+      localHashes.routesFingerprint !== serverHashes.routesFingerprint
+    ) {
+      changedDomains.add("routes");
+    }
+    if (localHashes.actions !== serverHashes.actions) {
+      changedDomains.add("actions");
+    }
+    if (localHashes.jobs !== serverHashes.jobs) {
+      changedDomains.add("jobs");
+    }
+    if (
+      localHashes.models !== serverHashes.models ||
+      localHashes.modelsFingerprint !== serverHashes.modelsFingerprint
+    ) {
+      changedDomains.add("models");
+    }
+    if (localHashes.flows !== serverHashes.flows) {
+      changedDomains.add("flows");
+    }
+    if (localHashes.lib !== serverHashes.lib) {
+      changedDomains.add("lib");
+    }
+    if (localHashes.views !== serverHashes.views) {
+      changedDomains.add("views");
+    }
+    if (
+      snapshot.services &&
+      Object.keys(snapshot.services).length > 0 &&
+      localHashes.services !== serverHashes.services
+    ) {
+      changedDomains.add("services");
+    }
+    if (
+      snapshot.assets &&
+      Object.keys(snapshot.assets).length > 0 &&
+      localHashes.assets !== serverHashes.assets
+    ) {
+      changedDomains.add("assets");
+    }
+
+    const noAppAuthAnywhere =
+      !snapshot.applicationAuth && !preflight.counts?.hasApplicationAuth;
+    const appAuthSyncedWithServer =
+      Boolean(snapshot.applicationAuth) &&
+      sourceHashes?.applicationAuthLocal === localHashes.applicationAuthLocal &&
+      sourceHashes?.applicationAuth === serverHashes.applicationAuth;
+    appAuthChanged = !(noAppAuthAnywhere || appAuthSyncedWithServer);
+  }
+
+  // 5. Run local validation (uses .bestudio/validate-cache.json + incremental .tsbuildinfo)
+  let validateMs = 0;
+  if (options.skipValidate) {
+    console.log("⏭ Skipping local validation (--skip-validate)");
+  } else {
+    console.log("🔍 Validating project...");
+    const vStart = performance.now();
+    const isValid = runValidate(
+      projectRoot,
+      deps?.validateProject ?? validateProject
+    );
+    validateMs = Math.round(performance.now() - vStart);
+    if (!isValid) {
+      console.error("✖ Validation failed. Fix errors before push.");
+      process.exit(1);
+    }
+  }
+
+  const persistLocalSyncState = (
+    resolvedServerId: string | undefined,
+    resolvedVersion: number | undefined,
+    resolvedHashes: TargetHashes
+  ) => {
+    const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
+    const snapshotDir = path.dirname(snapshotPath);
+    if (!fs.existsSync(snapshotDir)) {
+      fs.mkdirSync(snapshotDir, { recursive: true });
+    }
+
+    const existingSnapshot = snapshotFile || {
+      snapshotFormatVersion: 1,
+      project: snapshot.project,
+      routes: [],
+      actions: [],
+      jobs: [],
+      models: [],
+    };
+
+    // Reuse already-scanned routes directly in workspace format (zero extra disk scan)
+    const routesInWorkspaceFormat = snapshot.routes.map((r) => ({
+      id: r.id,
+      method: r.method,
+      path: r.path,
+      file: r.file,
+      ...(r.actionId ? { actionId: r.actionId } : {}),
+      ...(r.flowId ? { flowId: r.flowId } : {}),
+      ...(r.metadata ? { metadata: r.metadata } : {}),
+    }));
+
+    const snapshotToSave = {
+      snapshotFormatVersion: 1,
+      project: snapshot.project,
+      ...(snapshot.applicationAuth && {
+        applicationAuth: snapshot.applicationAuth,
+      }),
+      routes: routesInWorkspaceFormat,
+      actions: snapshot.actions
+        ? [...snapshot.actions].sort((a, b) => a.id.localeCompare(b.id))
+        : [],
+      jobs: snapshot.jobs || [],
+      models: snapshot.models || [],
+      flows: snapshot.flows || [],
+      services: snapshot.services,
+      assets: snapshot.assets,
+      hashes: resolvedHashes,
+      env: resolvedEnv,
+      ...(resolvedServerId && { serverId: resolvedServerId }),
+      ...(resolvedVersion !== undefined && { version: resolvedVersion }),
+      ...(existingSnapshot.createdAt && {
+        createdAt: existingSnapshot.createdAt,
+      }),
+      pushedAt: new Date().toISOString(),
+    };
+
+    const autoFormat = config.autoFormat !== false;
+    const finalSnapshotObj = autoFormat
+      ? canonicalizeSnapshot(snapshotToSave)
+      : snapshotToSave;
+
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify(finalSnapshotObj, null, 2) + "\n",
+      "utf-8"
     );
 
-    // 9. Handle results (partial success)
+    try {
+      const linkPayload = {
+        apiUrl,
+        serverId: resolvedServerId,
+        env: resolvedEnv,
+        accountId: connection.accountId,
+        accountLabel: connection.accountLabel,
+        userId: connection.userId,
+        tenantId: connection.tenantId,
+        email: connection.email,
+        pushedAt: snapshotToSave.pushedAt,
+        hashes: resolvedHashes,
+      };
+      if (deps) {
+        writeProjectTargetLink(projectRoot, connection.target, linkPayload);
+      } else {
+        registerLocalProject(projectRoot, {
+          target: connection.target,
+          link: linkPayload,
+        });
+      }
+    } catch {
+      // Target link / registry update is best-effort.
+    }
+
+    if (snapshot.models && snapshot.models.length > 0) {
+      const liveModelsPath = path.join(
+        projectRoot,
+        ".bestudio",
+        "live-models.ts"
+      );
+      let baseUrl = apiUrl;
+      if (baseUrl.endsWith("/api")) {
+        baseUrl = baseUrl.slice(0, -4);
+      }
+      const serverId = resolvedServerId || "unknown";
+      const liveModelsContent = generateLiveModels(
+        snapshot.models,
+        serverId,
+        baseUrl
+      );
+      const existingLive = fs.existsSync(liveModelsPath)
+        ? fs.readFileSync(liveModelsPath, "utf-8")
+        : null;
+      if (existingLive !== liveModelsContent) {
+        fs.writeFileSync(liveModelsPath, liveModelsContent, "utf-8");
+      }
+    }
+
+    if (autoFormat) {
+      for (const domainToFormat of ["routes", "models"]) {
+        canonicalizeWorkspace(domainToFormat, projectRoot);
+      }
+    }
+  };
+
+  const runPostPushSecretCheck = async (resolvedServerId: string | undefined) => {
+    if (!resolvedServerId) return;
+    const missingCheckSecrets: string[] = [];
+    if (snapshot.services?.email?.enabled === true) {
+      missingCheckSecrets.push(
+        ...getRequiredEmailSecrets(snapshot.services.email.defaultProvider)
+      );
+    }
+    const oauthCfg = snapshot.applicationAuth?.oauth as
+      | Record<string, any>
+      | undefined;
+    if (
+      oauthCfg?.google?.enabled !== false &&
+      oauthCfg?.google?.clientId &&
+      oauthCfg?.google?.mode !== "managed"
+    ) {
+      missingCheckSecrets.push("GOOGLE_OAUTH_CLIENT_SECRET");
+    }
+    if (oauthCfg?.github?.enabled !== false && oauthCfg?.github?.clientId) {
+      missingCheckSecrets.push("GITHUB_OAUTH_CLIENT_SECRET");
+    }
+    if (missingCheckSecrets.length > 0) {
+      try {
+        await ensureEnvironmentSecrets(
+          {
+            apiUrl,
+            token: accessToken,
+            serverId: resolvedServerId,
+            env: resolvedEnv,
+          },
+          missingCheckSecrets,
+          {
+            wait:
+              (options as { wait?: boolean }).wait !== false &&
+              process.env.CI !== "true",
+            silentIfConfigured: true,
+          }
+        );
+      } catch (secretErr: any) {
+        console.warn(
+          `⚠ ${secretErr?.message || "Environment secret check incomplete."}`
+        );
+      }
+    }
+  };
+
+  // 6. Live-server-verified No-Op short-circuit: 0 bytes uploaded, 0 duplicate snapshots, 0 drift risk!
+  if (
+    preflight?.exists === true &&
+    preflight.hashes &&
+    changedDomains &&
+    changedDomains.size === 0 &&
+    !appAuthChanged
+  ) {
+    const syncedHashes: TargetHashes = {
+      ...localHashes,
+      applicationAuth: preflight.hashes.applicationAuth,
+    };
+    persistLocalSyncState(preflight.serverId, preflight.version, syncedHashes);
+    await runPostPushSecretCheck(preflight.serverId);
+
+    const totalSec = ((performance.now() - pushTotalStartMs) / 1000).toFixed(2);
+    console.log(
+      `\n✔ Push completed successfully — already up to date (v${preflight.version}, 0 changes in ${totalSec}s; scan ${scanMs}ms, validate ${validateMs}ms)`
+    );
+    if (preflight.serverId) {
+      const urls = getServerDashboardUrl(
+        apiUrl,
+        preflight.serverId,
+        resolvedEnv
+      );
+      console.log(`  Studio: ${urls.studioUrl}`);
+    }
+    return;
+  }
+
+  // 7. Push changed domains (or full snapshot on first push / --force) to backend
+  if (changedDomains) {
+    const deltaLabels = [
+      ...changedDomains,
+      ...(appAuthChanged && snapshot.applicationAuth ? ["applicationAuth"] : []),
+    ];
+    console.log(
+      `🚀 Pushing ${deltaLabels.length} changed domain(s) [${deltaLabels.join(", ")}] to Backant...`
+    );
+  } else {
+    console.log("🚀 Pushing to Backant...");
+  }
+
+  try {
+    const pushFn = deps?.pushSnapshot ?? pushSnapshot;
+    const uploadStartMs = performance.now();
+    const results = deps?.pushSnapshot
+      ? await pushFn(
+          apiUrl,
+          accessToken,
+          snapshot,
+          algorithmHash,
+          lastKnownHashes,
+          resolvedEnv
+        )
+      : await pushFn(
+          apiUrl,
+          accessToken,
+          snapshot,
+          algorithmHash,
+          lastKnownHashes,
+          resolvedEnv,
+          {
+            ...(changedDomains ? { includedDomains: changedDomains } : {}),
+            includeApplicationAuth: appAuthChanged,
+            clientHashes: localHashes,
+          }
+        );
+    const uploadMs = Math.round(performance.now() - uploadStartMs);
+
+    // 8. Handle results (partial success across ALL 10 domains including lib & views!)
     if (!results) {
       console.error("✖ Push failed: No results returned");
       process.exit(1);
@@ -875,6 +1372,8 @@ export async function pushCommand(
       ["jobs", "Jobs"],
       ["models", "Models"],
       ["flows", "Flows"],
+      ["lib", "Lib"],
+      ["views", "Views"],
       ["services", "Services"],
       ["assets", "Assets"],
       ["applicationAuth", "Application auth"],
@@ -909,44 +1408,33 @@ export async function pushCommand(
         );
       } else if (domainResult.success) {
         hasSuccess = true;
-        console.log(`✔ ${label}: Pushed successfully`);
+        const suffix = domainResult.unchanged ? " (unchanged)" : "";
+        console.log(`✔ ${label}: Pushed successfully${suffix}`);
       }
     }
 
-    // 10. Update snapshot file with new hashes (even if conflicts exist)
-    // This ensures snapshot.json has the latest currentHash values for next push
-    const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
-    const snapshotDir = path.dirname(snapshotPath);
-
-    if (!fs.existsSync(snapshotDir)) {
-      fs.mkdirSync(snapshotDir, { recursive: true });
-    }
-
-    // Load existing snapshot or create new
-    const existingSnapshot = snapshotFile || {
-      snapshotFormatVersion: 1,
-      project: snapshot.project,
-      routes: [],
-      actions: [],
-      jobs: [],
-      models: [],
-    };
-
+    // 9. Update snapshot & target registry with complete domain hashes
+    const existingSnapshot = snapshotFile || {};
     const meta = (results as any)?.__meta as
       | BackendApiResponse["data"]
       | undefined;
-    const resolvedServerId = meta?.serverId || existingSnapshot.serverId;
-    const resolvedVersion = meta?.version ?? existingSnapshot.version;
+    const resolvedServerId =
+      meta?.serverId || preflight?.serverId || existingSnapshot.serverId;
+    const resolvedVersion =
+      meta?.version ?? preflight?.version ?? existingSnapshot.version;
 
-    // Convert routes to workspace format
-    // This ensures snapshot file format consistency with snapshot command
-    const routesInWorkspaceFormat = scanRoutesForSnapshot(projectRoot);
-
-    // Update with new data and hashes
-    // For conflicts/failures, keep the previous hash for this (target, env) so user must pull first
     const resolveDomainHash = (
-      domainKey: "routes" | "actions" | "jobs" | "models",
-      localHash: string | undefined
+      domainKey:
+        | "routes"
+        | "actions"
+        | "jobs"
+        | "models"
+        | "flows"
+        | "lib"
+        | "views"
+        | "services"
+        | "assets",
+      localHash: string
     ): string | undefined => {
       const domainResult = results?.[domainKey];
       if (domainResult?.hash) {
@@ -959,108 +1447,58 @@ export async function pushCommand(
       ) {
         return targetSavedHashes?.[domainKey];
       }
+      if (changedDomains && !changedDomains.has(domainKey) && preflight?.hashes) {
+        return preflight.hashes[domainKey];
+      }
       return localHash;
     };
 
-    const resolvedHashes = {
-      routes: resolveDomainHash("routes", routesHash),
-      actions: resolveDomainHash("actions", actionsHash),
-      jobs: resolveDomainHash("jobs", jobsHash),
-      models: resolveDomainHash("models", modelsHash),
+    const appAuthResult = results?.applicationAuth;
+    const resolvedAppAuthHash = appAuthResult?.hash
+      ? appAuthResult.hash
+      : appAuthResult?.conflict ||
+          appAuthResult?.error ||
+          appAuthResult?.success === false
+        ? targetSavedHashes?.applicationAuth
+        : !appAuthChanged && preflight?.hashes
+          ? preflight.hashes.applicationAuth
+          : targetSavedHashes?.applicationAuth;
+
+    const resolvedHashes: TargetHashes = {
+      routes: resolveDomainHash("routes", localHashes.routes),
+      routesFingerprint:
+        results?.routes?.conflict || results?.routes?.success === false
+          ? targetSavedHashes?.routesFingerprint
+          : results?.routes?.fingerprint || localHashes.routesFingerprint,
+      actions: resolveDomainHash("actions", localHashes.actions),
+      jobs: resolveDomainHash("jobs", localHashes.jobs),
+      models: resolveDomainHash("models", localHashes.models),
+      modelsFingerprint:
+        results?.models?.conflict || results?.models?.success === false
+          ? targetSavedHashes?.modelsFingerprint
+          : results?.models?.fingerprint || localHashes.modelsFingerprint,
+      flows: resolveDomainHash("flows", localHashes.flows),
+      lib: resolveDomainHash("lib", localHashes.lib),
+      views: resolveDomainHash("views", localHashes.views),
+      services: resolveDomainHash("services", localHashes.services),
+      assets: resolveDomainHash("assets", localHashes.assets),
+      ...(resolvedAppAuthHash && { applicationAuth: resolvedAppAuthHash }),
+      ...(snapshot.applicationAuth &&
+        !appAuthResult?.conflict &&
+        appAuthResult?.success !== false && {
+          applicationAuthLocal: localHashes.applicationAuthLocal,
+        }),
       algorithm: algorithmHash,
     };
 
-    const snapshotToSave = {
-      snapshotFormatVersion: 1,
-      project: snapshot.project,
-      ...(snapshot.applicationAuth && { applicationAuth: snapshot.applicationAuth }),
-      routes: routesInWorkspaceFormat,
-      actions: snapshot.actions
-        ? [...snapshot.actions].sort((a, b) => a.id.localeCompare(b.id))
-        : [],
-      jobs: snapshot.jobs || [],
-      models: snapshot.models || [],
-      flows: snapshot.flows || [],
-      services: snapshot.services,
-      assets: snapshot.assets,
-      hashes: resolvedHashes,
-      env: resolvedEnv,
-      ...(resolvedServerId && { serverId: resolvedServerId }),
-      ...(resolvedVersion !== undefined && { version: resolvedVersion }),
-      ...(existingSnapshot.createdAt && {
-        createdAt: existingSnapshot.createdAt,
-      }),
-      pushedAt: new Date().toISOString(),
-    };
+    persistLocalSyncState(resolvedServerId, resolvedVersion, resolvedHashes);
+    console.log("✔ Snapshot saved: .bestudio/snapshot.json");
 
-    fs.writeFileSync(
-      snapshotPath,
-      JSON.stringify(snapshotToSave, null, 2),
-      "utf-8"
-    );
-
-    const relativePath = path
-      .relative(projectRoot, snapshotPath)
-      .replace(/\\/g, "/");
-    console.log(`✔ Snapshot saved: ${relativePath}`);
-
-    try {
-      const linkPayload = {
-        apiUrl,
-        serverId: resolvedServerId,
-        env: resolvedEnv,
-        accountId: connection.accountId,
-        accountLabel: connection.accountLabel,
-        userId: connection.userId,
-        tenantId: connection.tenantId,
-        email: connection.email,
-        pushedAt: snapshotToSave.pushedAt,
-        hashes: snapshotToSave.hashes,
-      };
-      if (deps) {
-        writeProjectTargetLink(projectRoot, connection.target, linkPayload);
-      } else {
-        registerLocalProject(projectRoot, {
-          target: connection.target,
-          link: linkPayload,
-        });
-      }
-    } catch {
-      // Target link / registry update is best-effort.
-    }
-
-    // 11. Generate LiveModels if models exist
     if (snapshot.models && snapshot.models.length > 0) {
-      console.log("📝 Generating LiveModels...");
-
-      const liveModelsPath = path.join(
-        projectRoot,
-        ".bestudio",
-        "live-models.ts"
-      );
-
-      // Extract base URL from apiUrl (remove /api suffix if exists)
-      let baseUrl = apiUrl;
-      if (baseUrl.endsWith("/api")) {
-        baseUrl = baseUrl.slice(0, -4);
-      }
-
-      const serverId = resolvedServerId || "unknown";
-      const liveModelsContent = generateLiveModels(
-        snapshot.models,
-        serverId,
-        baseUrl
-      );
-
-      fs.writeFileSync(liveModelsPath, liveModelsContent, "utf-8");
-
-      const liveModelsRelativePath = path
-        .relative(projectRoot, liveModelsPath)
-        .replace(/\\/g, "/");
-      console.log(`✔ LiveModels generated: ${liveModelsRelativePath}`);
+      console.log("✔ LiveModels synced: .bestudio/live-models.ts");
     }
 
-    // 12. Check conflicts / errors after saving snapshot
+    // 10. Check conflicts / errors after saving snapshot
     if (hasConflicts) {
       console.error("\n✖ Push completed with conflicts");
       console.error("  Resolve conflicts and push again");
@@ -1077,57 +1515,12 @@ export async function pushCommand(
       process.exit(1);
     }
 
-    // Apply autoFormat if enabled
-    const autoFormat = config.autoFormat !== false; // Default to true
-    if (autoFormat) {
-      // Format workspace files for all domains
-      for (const domainToFormat of ["routes", "actions", "jobs", "models"]) {
-        canonicalizeWorkspace(domainToFormat, projectRoot);
-      }
+    await runPostPushSecretCheck(resolvedServerId);
 
-      // Format snapshot
-      const snapshotPath = path.join(projectRoot, ".bestudio", "snapshot.json");
-      if (fs.existsSync(snapshotPath)) {
-        const snapshotContent = fs.readFileSync(snapshotPath, "utf-8");
-        const snapshot = JSON.parse(snapshotContent);
-        const formattedSnapshot = canonicalizeSnapshot(snapshot);
-        fs.writeFileSync(
-          snapshotPath,
-          JSON.stringify(formattedSnapshot, null, 2) + "\n",
-          "utf-8"
-        );
-      }
-    }
-
-    if (resolvedServerId) {
-      const missingCheckSecrets: string[] = [];
-      if (snapshot.services?.email?.enabled === true) {
-        missingCheckSecrets.push(...getRequiredEmailSecrets(snapshot.services.email.defaultProvider));
-      }
-      const oauthCfg = snapshot.applicationAuth?.oauth as Record<string, any> | undefined;
-      if (oauthCfg?.google?.enabled !== false && oauthCfg?.google?.clientId && oauthCfg?.google?.mode !== "managed") {
-        missingCheckSecrets.push("GOOGLE_OAUTH_CLIENT_SECRET");
-      }
-      if (oauthCfg?.github?.enabled !== false && oauthCfg?.github?.clientId) {
-        missingCheckSecrets.push("GITHUB_OAUTH_CLIENT_SECRET");
-      }
-      if (missingCheckSecrets.length > 0) {
-        try {
-          await ensureEnvironmentSecrets(
-            { apiUrl, token: accessToken, serverId: resolvedServerId, env: resolvedEnv },
-            missingCheckSecrets,
-            {
-              wait: (options as { wait?: boolean }).wait !== false && process.env.CI !== "true",
-              silentIfConfigured: true,
-            },
-          );
-        } catch (secretErr: any) {
-          console.warn(`⚠ ${secretErr?.message || "Environment secret check incomplete."}`);
-        }
-      }
-    }
-
-    console.log("\n✔ Push completed successfully");
+    const totalSec = ((performance.now() - pushTotalStartMs) / 1000).toFixed(2);
+    console.log(
+      `\n✔ Push completed successfully in ${totalSec}s (scan ${scanMs}ms, validate ${validateMs}ms, push ${uploadMs}ms)`
+    );
     if (resolvedServerId) {
       const urls = getServerDashboardUrl(apiUrl, resolvedServerId, resolvedEnv);
       console.log(`  Studio: ${urls.studioUrl}`);

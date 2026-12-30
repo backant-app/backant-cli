@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { normalizePosixPath } from "@backant-app/sandbox-compiler";
+import { normalizePosixPath } from "../__generated__/sandbox-compiler/index.js";
 
 export interface ScannedStudioView {
   name: string;

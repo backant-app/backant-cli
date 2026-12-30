@@ -12,11 +12,18 @@ import {
 
 export interface TargetHashes {
   routes?: string;
+  routesFingerprint?: string;
   actions?: string;
   jobs?: string;
   models?: string;
+  modelsFingerprint?: string;
+  flows?: string;
   lib?: string;
   views?: string;
+  services?: string;
+  assets?: string;
+  applicationAuth?: string;
+  applicationAuthLocal?: string;
   algorithm?: string;
 }
 

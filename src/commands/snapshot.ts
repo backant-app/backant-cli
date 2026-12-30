@@ -7,7 +7,7 @@ import { scanAssets, AssetsConfig } from "../utils/assets-scanner.js";
 import { scanModels, ModelDefinition } from "../utils/model-scanner.js";
 import { scanFlows } from "../utils/flow-scanner.js";
 import { scanLibFiles, type ScannedLibFile } from "../utils/lib-scanner.js";
-import { computeLibManifestHash } from "@backant-app/sandbox-compiler";
+import { computeLibManifestHash } from "../__generated__/sandbox-compiler/index.js";
 import {
   calculateDomainHash,
   calculateAlgorithmHash,

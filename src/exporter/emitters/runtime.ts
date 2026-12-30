@@ -1,7 +1,7 @@
 import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { ExportArchitecture, GeneratedFile } from "../types.js";
 import { toSafeIdentifier } from "./flows.js";
-import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
+import { hoistAndRewriteLibImports } from "../../__generated__/sandbox-compiler/index.js";
 
 export function emitRuntime(
   snapshot: StudioSnapshot,

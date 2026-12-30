@@ -749,7 +749,13 @@ export function generateProjectTypes(projectRoot: string): TypegenResult {
   fs.mkdirSync(bestudioDir, { recursive: true });
 
   const dtsPath = path.join(bestudioDir, "backant.d.ts");
-  fs.writeFileSync(dtsPath, buildDtsContent(models, jobIds), "utf-8");
+  const nextDtsContent = buildDtsContent(models, jobIds);
+  const existingDts = fs.existsSync(dtsPath)
+    ? fs.readFileSync(dtsPath, "utf-8")
+    : null;
+  if (existingDts !== nextDtsContent) {
+    fs.writeFileSync(dtsPath, nextDtsContent, "utf-8");
+  }
 
   const tsconfigPath = path.join(projectRoot, "tsconfig.json");
   let tsconfigCreated = false;
@@ -800,13 +806,68 @@ export function runProjectTypeCheck(projectRoot: string): string[] {
   }
 
   const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, projectRoot);
-  const dtsPath = path.join(projectRoot, ".bestudio", "backant.d.ts");
-  const rootNames = parsed.fileNames.includes(dtsPath) || !fs.existsSync(dtsPath)
-    ? parsed.fileNames
-    : [dtsPath, ...parsed.fileNames];
+  const bestudioDir = path.join(projectRoot, ".bestudio");
+  fs.mkdirSync(bestudioDir, { recursive: true });
+  const dtsPath = path.join(bestudioDir, "backant.d.ts");
+  const rootNames =
+    parsed.fileNames.includes(dtsPath) || !fs.existsSync(dtsPath)
+      ? parsed.fileNames
+      : [dtsPath, ...parsed.fileNames];
 
-  const program = ts.createProgram(rootNames, parsed.options);
-  const diagnostics = ts.getPreEmitDiagnostics(program);
+  const tsBuildInfoFile = path.join(bestudioDir, "tsbuildinfo.json");
+  const incrementalOptions: ts.CompilerOptions = {
+    ...parsed.options,
+    incremental: true,
+    tsBuildInfoFile,
+  };
+  // TypeScript 5.x BuilderProgram.emitBuildInfo() writes ONLY `.tsbuildinfo` (zero .js files),
+  // whereas keeping `noEmit: true` causes TypeScript to skip persisting `.tsbuildinfo`.
+  delete incrementalOptions.noEmit;
+
+  const host = ts.createIncrementalCompilerHost(incrementalOptions);
+  let oldProgram: ts.EmitAndSemanticDiagnosticsBuilderProgram | undefined;
+  try {
+    oldProgram = ts.readBuilderProgram(incrementalOptions, host);
+  } catch {
+    try {
+      fs.unlinkSync(tsBuildInfoFile);
+    } catch {
+      // ignore missing/corrupt tsbuildinfo cleanup failure
+    }
+    oldProgram = undefined;
+  }
+
+  const builder = ts.createEmitAndSemanticDiagnosticsBuilderProgram(
+    rootNames,
+    incrementalOptions,
+    host,
+    oldProgram
+  );
+
+  const diagnostics = [
+    ...builder.getConfigFileParsingDiagnostics(),
+    ...builder.getOptionsDiagnostics(),
+    ...builder.getGlobalDiagnostics(),
+    ...builder.getSyntacticDiagnostics(),
+    ...builder.getSemanticDiagnostics(),
+  ];
+
+  try {
+    const internalBuilder = builder as ts.EmitAndSemanticDiagnosticsBuilderProgram & {
+      emitBuildInfo?: (writeFile?: ts.WriteFileCallback) => ts.EmitResult;
+    };
+    if (typeof internalBuilder.emitBuildInfo === "function") {
+      internalBuilder.emitBuildInfo();
+    } else {
+      builder.emit(undefined, (fileName, text, writeByteOrderMark) => {
+        if (path.resolve(fileName) === path.resolve(tsBuildInfoFile)) {
+          ts.sys.writeFile(fileName, text, writeByteOrderMark);
+        }
+      });
+    }
+  } catch {
+    // Non-fatal if project directory is read-only
+  }
 
   return diagnostics.map((d) => {
     const msg = ts.flattenDiagnosticMessageText(d.messageText, "\n");

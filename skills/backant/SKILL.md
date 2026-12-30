@@ -54,7 +54,7 @@ Backant is a backend platform whose project definitions can be managed as files 
 
 ## Push & deploy policy
 
-- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation. If `backant validate` already succeeded in this session, pass `--skip-validate` so push does not run that local validation a second time.
+- After successful validation, push directly to the linked environment (`backant push`) without additional confirmation. `backant validate` caches clean tree fingerprints (`.bestudio/validate-cache.json`) and incremental TypeScript build state (`.bestudio/tsbuildinfo.json`), and `backant push` runs a live preflight hash handshake (`GET /system/snapshot/status`) to upload only changed domains (`Content-Encoding: gzip`) or finish in `<0.1s` as a live-verified `no-op` when nothing changed — so external deploy scripts never need custom "skip backend push" wrappers. Pass `--skip-validate` if `backant validate` already succeeded immediately beforehand, or `--force` to bypass preflight and push all domains unconditionally.
 - For production environments (`--env prod`), request explicit confirmation by default. However, if the user has explicitly authorized production pushes for the current task or workflow, do not ask again.
 - Never infer the target environment. `--env` selects the environment; it does not select the server.
 - The CLI defaults to Backant Cloud. Check `backant push --help` for the current options before pushing.

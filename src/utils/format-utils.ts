@@ -221,7 +221,9 @@ export function canonicalizeWorkspace(
             "action",
             "flow",
           ]);
-          fs.writeFileSync(routeJsonPath, formatted, "utf-8");
+          if (formatted !== content) {
+            fs.writeFileSync(routeJsonPath, formatted, "utf-8");
+          }
         } catch (error) {
           // Skip invalid files
         }
@@ -243,7 +245,9 @@ export function canonicalizeWorkspace(
             const content = fs.readFileSync(modelPath, "utf-8");
             const modelJson = JSON.parse(content);
             const formatted = canonicalizeJson(modelJson);
-            fs.writeFileSync(modelPath, formatted, "utf-8");
+            if (formatted !== content) {
+              fs.writeFileSync(modelPath, formatted, "utf-8");
+            }
           } catch (error) {
             // Skip invalid files
           }

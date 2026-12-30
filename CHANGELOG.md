@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.42] - 2026-12-30
+
+### Added
+- `backant push` performs a live preflight domain-hash handshake (`GET /system/snapshot/status`) against the target server before uploading: unchanged deployments complete as a live-verified no-op in `<0.15s` without uploading multi-MB snapshots, while modified deployments upload only the changed domains with `Content-Encoding: gzip` compression and full remote-drift conflict detection across all 10 domains (including `lib`, `views`, and `flows`).
+- `backant validate` persists incremental TypeScript build state (`.bestudio/tsbuildinfo.json`) and content-addressed validation tree fingerprints (`.bestudio/validate-cache.json`) alongside single-pass multi-entry `esbuild` bundle parity checks, cutting repeat and single-file-edit validations on large 300+ unit projects from `~11s` to `~0.03s–1.1s`.
+
+### Fixed
+- Persisted `lib`, `views`, `flows`, `services`, `assets`, and `applicationAuth` hashes in `.bestudio/targets.json` and `.bestudio/snapshot.json` across `push` and `pull`, surfaced `lib` and `views` conflicts/errors in `backant push`, unified CLI and Backend onto a single SHA-256-verified canonical hash core, and avoided touching `mtime` on already-canonical `route.json`, `model.json`, and `.bestudio/backant.d.ts` files.
+
 ## [0.7.41] - 2026-12-26
 
 ### Fixed

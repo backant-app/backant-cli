@@ -1,6 +1,6 @@
 import type { StudioSnapshot } from "../../commands/snapshot.js";
 import type { GeneratedFile } from "../types.js";
-import { hoistAndRewriteLibImports } from "@backant-app/sandbox-compiler";
+import { hoistAndRewriteLibImports } from "../../__generated__/sandbox-compiler/index.js";
 
 export function toSafeIdentifier(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
