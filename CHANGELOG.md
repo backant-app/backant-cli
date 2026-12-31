@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.46] - 2026-12-31
+
+### Added
+- **Modern Application Auth v2 CLI Flags**: Added `--email-otp`, `--magic-link`, `--passwordless-only`, and `--password-min-length` to `backant auth add`, plus `--email-otp`, `--allowed-base-urls`, `--app-name`, and `--public-base-url-{dev,staging,prod}` to `backant auth email configure`.
+- **Sign in with Apple OAuth**: Added `backant auth oauth enable|disable apple` (managed default or custom with `--client-id`, `--team-id`, `--key-id`).
+- **Standalone Exporter Parity**: `backant export` now emits `GET /auth/config`, `POST /auth/email-otp/request|verify`, `POST /auth/password`, Apple `form_post` + ES256/JWKS OAuth, `emailVerifiedAt`/`hasPassword`/`authMethods`, `allowedBaseUrls`, `returnTo`, and `passwordEnabled`/`passwordMinLength`.
+- **AI Skill & Docs**: Added the **Modern Passwordless + Social-First Auth UX Standard** and `useAuthFlow` reference in `skills/backant/references/auth-and-email.md` and `references/sdks.md`.
+
 ## [0.7.45] - 2026-12-31
 
 ### Performance

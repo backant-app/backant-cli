@@ -449,7 +449,7 @@ export function createStandaloneAuthMiddleware(db: Db) {
 }
 
 export interface StandaloneAuthRouterOptions {
-  onTokenIssued?: (evt: { purpose: "magic_link" | "password_reset"; email: string; token: string }) => void;
+  onTokenIssued?: (evt: { purpose: "magic_link" | "email_otp" | "password_reset"; email: string; token: string }) => void;
   oauthFetcher?: typeof fetch;
 }
 
@@ -472,6 +472,60 @@ export function createStandaloneAuthRouter(
     return crypto.createHash("sha256").update(raw).digest("hex");
   }
 
+  function validateReturnTo(raw: unknown): string | undefined {
+    if (typeof raw !== "string") return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 1024 || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\") || /[\\x00-\\x1f\\x7f]/.test(trimmed)) {
+      return undefined;
+    }
+    try {
+      const parsed = new URL(trimmed, "https://return.invalid");
+      if (parsed.origin !== "https://return.invalid") return undefined;
+      return \`\${parsed.pathname}\${parsed.search}\${parsed.hash}\`;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function resolveFrontendBase(requested?: unknown): string {
+    const fallback = String(
+      (APPLICATION_AUTH_CONFIG as any).email?.publicBaseUrl ||
+      (APPLICATION_AUTH_CONFIG as any).oauth?.redirectBaseUrl ||
+      process.env.AUTH_PUBLIC_BASE_URL ||
+      "http://127.0.0.1:3000"
+    ).replace(/\\/$/, "");
+    if (typeof requested !== "string" || !requested.trim()) return fallback;
+    const trimmed = requested.trim().replace(/\\/$/, "");
+    const allowed: string[] = [
+      fallback,
+      ...(((APPLICATION_AUTH_CONFIG as any).email?.allowedBaseUrls || []) as string[]),
+      ...(((APPLICATION_AUTH_CONFIG as any).oauth?.allowedRedirectBaseUrls || []) as string[]),
+    ].map((u) => { try { return new URL(u).origin; } catch { return u.replace(/\\/$/, ""); } });
+    try {
+      const origin = new URL(trimmed).origin;
+      return allowed.includes(origin) ? origin : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function safeUser(doc: any) {
+    const hasPassword = doc.hasPassword !== false;
+    return {
+      id: doc.id,
+      email: doc.email,
+      roles: doc.roles || ["user"],
+      emailVerified: Boolean(doc.emailVerifiedAt),
+      hasPassword,
+      authMethods: Array.isArray(doc.authMethods) ? doc.authMethods : hasPassword ? ["password"] : [],
+    };
+  }
+
+  const passwordEnabled = (APPLICATION_AUTH_CONFIG as any).passwordEnabled !== false;
+  const passwordMinLength = Number((APPLICATION_AUTH_CONFIG as any).passwordMinLength || 12);
+  const emailOtpEnabled = Boolean((APPLICATION_AUTH_CONFIG as any).emailOtpEnabled);
+  const magicLinkEnabled = (APPLICATION_AUTH_CONFIG as any).magicLinkEnabled !== false;
+
   async function issueSession(userId: string) {
     const sid = crypto.randomUUID();
     await sessionsCol.insertOne({ id: sid, userId, createdAt: new Date(), revoked: false });
@@ -479,11 +533,39 @@ export function createStandaloneAuthRouter(
     return { token, sessionId: sid };
   }
 
+  router.get("/auth/config", (_req, res) => {
+    const oauth = ((APPLICATION_AUTH_CONFIG as any).oauth || {}) as Record<string, any>;
+    res.json({
+      success: true,
+      data: {
+        enabled: true,
+        registrationEnabled: (APPLICATION_AUTH_CONFIG as any).registrationEnabled !== false,
+        passwordEnabled,
+        passwordMinLength,
+        magicLinkEnabled,
+        emailOtpEnabled,
+        emailVerificationEnabled: Boolean((APPLICATION_AUTH_CONFIG as any).email?.verificationEnabled),
+        passwordResetEnabled: Boolean((APPLICATION_AUTH_CONFIG as any).email?.passwordResetEnabled) && passwordEnabled,
+        mfaMode: (APPLICATION_AUTH_CONFIG as any).mfaRequired ? "required" : (APPLICATION_AUTH_CONFIG as any).mfaOptional ? "optional" : "off",
+        organizationsEnabled: Boolean(APPLICATION_AUTH_CONFIG.organizationsEnabled),
+        oauth: {
+          google: Boolean(oauth.google && oauth.google.enabled !== false),
+          github: Boolean(oauth.github && oauth.github.enabled !== false),
+          apple: Boolean(oauth.apple && oauth.apple.enabled !== false),
+        },
+      },
+    });
+  });
+
   router.post("/auth/register", async (req, res) => {
+    if (!passwordEnabled) {
+      res.status(403).json({ success: false, error: "Password authentication is disabled" });
+      return;
+    }
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
-    if (!email || password.length < 8) {
-      res.status(400).json({ success: false, error: "Valid email and password (min 8 chars) required" });
+    if (!email || password.length < passwordMinLength) {
+      res.status(400).json({ success: false, error: \`Valid email and password (min \${passwordMinLength} chars) required\` });
       return;
     }
     const existing = await usersCol.findOne({ email });
@@ -496,6 +578,8 @@ export function createStandaloneAuthRouter(
       id,
       email,
       passwordHash: hashPassword(password),
+      hasPassword: true,
+      authMethods: ["password"],
       roles: ["user"],
       permissions: [],
       mfaEnabled: false,
@@ -503,10 +587,15 @@ export function createStandaloneAuthRouter(
     };
     await usersCol.insertOne(userDoc);
     const { token } = await issueSession(id);
-    res.status(200).json({ success: true, data: { token, user: { id, email, roles: userDoc.roles } } });
+    const returnTo = validateReturnTo(req.body?.returnTo);
+    res.status(200).json({ success: true, data: { token, user: safeUser(userDoc), ...(returnTo && { returnTo }) } });
   });
 
   router.post("/auth/login", async (req, res) => {
+    if (!passwordEnabled) {
+      res.status(403).json({ success: false, error: "Password authentication is disabled" });
+      return;
+    }
     const email = String(req.body?.email || "").trim().toLowerCase();
     const password = String(req.body?.password || "");
     const userDoc = await usersCol.findOne({ email });
@@ -522,8 +611,42 @@ export function createStandaloneAuthRouter(
     const { token } = await issueSession(String(userDoc.id));
     res.status(200).json({
       success: true,
-      data: { token, user: { id: userDoc.id, email: userDoc.email, roles: userDoc.roles } },
+      data: { token, user: safeUser(userDoc) },
     });
+  });
+
+  router.post("/auth/password", async (req, res) => {
+    if (!passwordEnabled) {
+      res.status(403).json({ success: false, error: "Password authentication is disabled" });
+      return;
+    }
+    const user = (req as any).user;
+    if (!user?.id) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const newPassword = String(req.body?.newPassword || "");
+    if (newPassword.length < passwordMinLength) {
+      res.status(400).json({ success: false, error: \`Password must be at least \${passwordMinLength} chars\` });
+      return;
+    }
+    const doc = await usersCol.findOne({ id: user.id });
+    if (!doc) {
+      res.status(404).json({ success: false, error: "User not found" });
+      return;
+    }
+    if (doc.hasPassword !== false && !verifyPassword(String(req.body?.currentPassword || ""), String(doc.passwordHash || ""))) {
+      res.status(401).json({ success: false, error: "Current password is incorrect" });
+      return;
+    }
+    await usersCol.updateOne(
+      { id: user.id },
+      { $set: { passwordHash: hashPassword(newPassword), hasPassword: true }, $addToSet: { authMethods: "password" } }
+    );
+    if (req.body?.revokeOtherSessions === true) {
+      await sessionsCol.updateMany({ userId: user.id, id: { $ne: (req as any).sessionId } }, { $set: { revoked: true } });
+    }
+    res.json({ success: true, data: { hasPassword: true } });
   });
 
   router.get("/auth/me", (req, res) => {
@@ -726,18 +849,21 @@ export function createStandaloneAuthRouter(
     res.json({ success: true, data: { mfaEnabled: false } });
   });
 
-  // Magic-link token lifecycle (single-use SHA-256 hashed, 15m TTL)
+  // Magic-link token lifecycle (single-use SHA-256 hashed, 15m TTL, returnTo + emailVerifiedAt)
   router.post("/auth/magic-link/request", async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     if (!email || !email.includes("@")) {
       res.status(400).json({ success: false, error: "Valid email is required" });
       return;
     }
+    const returnTo = validateReturnTo(req.body?.returnTo);
     const rawToken = crypto.randomBytes(24).toString("hex");
     await tokensCol.insertOne({
       tokenHash: hashToken(rawToken),
       purpose: "magic_link",
       email,
+      ...(returnTo && { returnTo }),
+      redirectBaseUrl: resolveFrontendBase(req.body?.redirectBaseUrl),
       used: false,
       expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       createdAt: new Date(),
@@ -774,15 +900,126 @@ export function createStandaloneAuthRouter(
         id,
         email: record.email,
         passwordHash: "",
+        hasPassword: false,
+        authMethods: ["magic-link"],
+        emailVerifiedAt: new Date(),
         roles: ["user"],
         permissions: [],
         mfaEnabled: false,
         createdAt: new Date(),
       };
       await usersCol.insertOne({ ...userDoc });
+    } else if (!userDoc.emailVerifiedAt) {
+      await usersCol.updateOne(
+        { id: userDoc.id },
+        { $set: { emailVerifiedAt: new Date() }, $addToSet: { authMethods: "magic-link" } }
+      );
+      userDoc.emailVerifiedAt = new Date();
     }
     const { token } = await issueSession(String(userDoc.id));
-    res.json({ success: true, data: { token, user: { id: userDoc.id, email: userDoc.email, roles: userDoc.roles } } });
+    res.json({
+      success: true,
+      data: { token, user: safeUser(userDoc), ...(record.returnTo && { returnTo: record.returnTo }) },
+    });
+  });
+
+  // 6-digit Email OTP lifecycle (salted SHA-256, 10m TTL, max 5 wrong attempts, auto-signup + emailVerifiedAt)
+  router.post("/auth/email-otp/request", async (req, res) => {
+    if (!emailOtpEnabled) {
+      res.status(404).json({ success: false, error: "Email OTP sign-in is not enabled" });
+      return;
+    }
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      res.status(400).json({ success: false, error: "Valid email is required" });
+      return;
+    }
+    const returnTo = validateReturnTo(req.body?.returnTo);
+    await tokensCol.updateMany(
+      { purpose: "email_otp", email, used: false },
+      { $set: { used: true, usedAt: new Date() } }
+    );
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const salt = crypto.randomBytes(16).toString("hex");
+    await tokensCol.insertOne({
+      tokenHash: hashToken(\`\${salt}:\${code}\`),
+      salt,
+      purpose: "email_otp",
+      email,
+      ...(returnTo && { returnTo }),
+      failedAttempts: 0,
+      used: false,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      createdAt: new Date(),
+    });
+    routerOpts.onTokenIssued?.({ purpose: "email_otp", email, token: code });
+    res.status(202).json({ success: true, message: "If the account is eligible, a 6-digit sign-in code will be sent." });
+  });
+
+  router.post("/auth/email-otp/verify", async (req, res) => {
+    if (!emailOtpEnabled) {
+      res.status(404).json({ success: false, error: "Email OTP sign-in is not enabled" });
+      return;
+    }
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const code = String(req.body?.code || "").trim();
+    if (!email || !/^\\d{6}$/.test(code)) {
+      res.status(400).json({ success: false, error: "Valid email and 6-digit code required" });
+      return;
+    }
+    const record = await tokensCol.findOne(
+      { purpose: "email_otp", email, used: false, expiresAt: { $gt: new Date() } },
+      { sort: { createdAt: -1 } }
+    );
+    if (!record?.salt) {
+      res.status(400).json({ success: false, error: "Invalid or expired sign-in code" });
+      return;
+    }
+    const expected = Buffer.from(hashToken(\`\${record.salt}:\${code}\`), "hex");
+    const actual = Buffer.from(String(record.tokenHash), "hex");
+    const matched = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    if (!matched) {
+      const updated = await tokensCol.findOneAndUpdate(
+        { _id: record._id, used: false },
+        { $inc: { failedAttempts: 1 } },
+        { returnDocument: "after" }
+      );
+      if (Number(updated?.failedAttempts || 0) >= 5) {
+        await tokensCol.updateOne({ _id: record._id }, { $set: { used: true, usedAt: new Date() } });
+      }
+      res.status(400).json({ success: false, error: "Invalid or expired sign-in code" });
+      return;
+    }
+    await tokensCol.updateOne({ _id: record._id }, { $set: { used: true, usedAt: new Date() } });
+    let userDoc = await usersCol.findOne({ email });
+    if (!userDoc) {
+      const id = crypto.randomUUID();
+      userDoc = {
+        _id: undefined as any,
+        id,
+        email,
+        passwordHash: "",
+        hasPassword: false,
+        authMethods: ["email-otp"],
+        emailVerifiedAt: new Date(),
+        roles: ["user"],
+        permissions: [],
+        mfaEnabled: false,
+        createdAt: new Date(),
+      };
+      await usersCol.insertOne({ ...userDoc });
+    } else if (!userDoc.emailVerifiedAt) {
+      await usersCol.updateOne(
+        { id: userDoc.id },
+        { $set: { emailVerifiedAt: new Date() }, $addToSet: { authMethods: "email-otp" } }
+      );
+      userDoc.emailVerifiedAt = new Date();
+    }
+    const { token } = await issueSession(String(userDoc.id));
+    res.json({
+      success: true,
+      data: { token, user: safeUser(userDoc), ...(record.returnTo && { returnTo: record.returnTo }) },
+    });
   });
 
   // Password-reset token lifecycle (single-use SHA-256 hashed, 30m TTL, revokes all active sessions)
@@ -836,23 +1073,29 @@ export function createStandaloneAuthRouter(
     res.json({ success: true, data: { passwordUpdated: true } });
   });
 
-  // OAuth Google / GitHub start, callback, and single-use code exchange
+  // OAuth Google / Apple / GitHub start, callback (GET + POST form_post), and single-use code exchange
   router.get("/auth/oauth/:provider/start", async (req, res) => {
     const provider = String(req.params.provider || "").toLowerCase();
-    if (provider !== "google" && provider !== "github") {
+    if (provider !== "google" && provider !== "github" && provider !== "apple") {
       res.status(400).json({ success: false, error: "Unsupported OAuth provider" });
       return;
     }
     const clientId =
       provider === "google"
         ? process.env.OAUTH_GOOGLE_CLIENT_ID || "google-client-id"
-        : process.env.OAUTH_GITHUB_CLIENT_ID || "github-client-id";
+        : provider === "apple"
+          ? process.env.OAUTH_APPLE_CLIENT_ID || "apple-client-id"
+          : process.env.OAUTH_GITHUB_CLIENT_ID || "github-client-id";
     const publicBase = (process.env.AUTH_PUBLIC_BASE_URL || "http://127.0.0.1:3000").replace(/\\/$/, "");
     const redirectUri = \`\${publicBase}/auth/oauth/\${provider}/callback\`;
+    const frontendBase = resolveFrontendBase(req.query.redirectBaseUrl);
+    const returnTo = validateReturnTo(req.query.returnTo);
     const state = crypto.randomBytes(16).toString("hex");
     await oauthStatesCol.insertOne({
       state,
       provider,
+      frontendBase,
+      ...(returnTo && { returnTo }),
       used: false,
       expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     });
@@ -866,21 +1109,43 @@ export function createStandaloneAuthRouter(
             scope: "openid email profile",
             state,
           }).toString()}\`
-        : \`https://github.com/login/oauth/authorize?\${new URLSearchParams({
-            client_id: clientId,
-            redirect_uri: redirectUri,
-            scope: "user:email",
-            state,
-          }).toString()}\`;
+        : provider === "apple"
+          ? \`https://appleid.apple.com/auth/authorize?\${new URLSearchParams({
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              response_type: "code",
+              response_mode: "form_post",
+              scope: "name email",
+              state,
+            }).toString()}\`
+          : \`https://github.com/login/oauth/authorize?\${new URLSearchParams({
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              scope: "user:email",
+              state,
+            }).toString()}\`;
 
     res.redirect(302, authorizeUrl);
   });
 
-  router.get("/auth/oauth/:provider/callback", async (req, res) => {
+  function generateAppleClientSecret(): string {
+    const teamId = process.env.OAUTH_APPLE_TEAM_ID || "";
+    const keyId = process.env.OAUTH_APPLE_KEY_ID || "";
+    const clientId = process.env.OAUTH_APPLE_CLIENT_ID || "";
+    const privateKey = (process.env.OAUTH_APPLE_PRIVATE_KEY || "").replace(/\\\\n/g, "\\n");
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64Url(JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" }));
+    const payload = base64Url(JSON.stringify({ iss: teamId, iat: now, exp: now + 300, aud: "https://appleid.apple.com", sub: clientId }));
+    const sig = crypto.sign("sha256", Buffer.from(\`\${header}.\${payload}\`), { key: privateKey, dsaEncoding: "ieee-p1363" });
+    return \`\${header}.\${payload}.\${base64Url(sig)}\`;
+  }
+
+  async function handleOAuthCallback(req: Request, res: Response) {
     const provider = String(req.params.provider || "").toLowerCase();
-    const state = String(req.query.state || "");
-    const code = String(req.query.code || "");
-    if ((provider !== "google" && provider !== "github") || !state || !code) {
+    const source = req.method === "POST" ? req.body : req.query;
+    const state = String(source?.state || "");
+    const code = String(source?.code || "");
+    if ((provider !== "google" && provider !== "github" && provider !== "apple") || !state || !code) {
       res.status(400).json({ success: false, error: "Missing OAuth provider, state, or code" });
       return;
     }
@@ -915,6 +1180,35 @@ export function createStandaloneAuthRouter(
       });
       const userJson = (await userRes.json()) as any;
       email = String(userJson?.email || "").trim().toLowerCase();
+    } else if (provider === "apple") {
+      const tokenRes = await fetchFn("https://appleid.apple.com/auth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: process.env.OAUTH_APPLE_CLIENT_ID || "",
+          client_secret: generateAppleClientSecret(),
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }),
+      });
+      const tokenJson = (await tokenRes.json()) as any;
+      const idToken = String(tokenJson?.id_token || "");
+      const [headerB64, payloadB64, sigB64] = idToken.split(".");
+      if (headerB64 && payloadB64 && sigB64) {
+        const jwksRes = await fetchFn("https://appleid.apple.com/auth/keys");
+        const jwks = (await jwksRes.json()) as { keys?: any[] };
+        const header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf8"));
+        const jwk = (jwks.keys || []).find((k: any) => k.kid === header.kid);
+        if (jwk) {
+          const pub = crypto.createPublicKey({ key: jwk, format: "jwk" });
+          const ok = crypto.verify("sha256", Buffer.from(\`\${headerB64}.\${payloadB64}\`), pub, Buffer.from(sigB64, "base64url"));
+          const claims = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+          if (ok && claims.iss === "https://appleid.apple.com" && claims.aud === (process.env.OAUTH_APPLE_CLIENT_ID || "")) {
+            email = String(claims.email || "").trim().toLowerCase();
+          }
+        }
+      }
     } else {
       const tokenRes = await fetchFn("https://github.com/login/oauth/access_token", {
         method: "POST",
@@ -943,21 +1237,43 @@ export function createStandaloneAuthRouter(
     let userDoc = await usersCol.findOne({ email });
     if (!userDoc) {
       const id = crypto.randomUUID();
-      userDoc = { _id: undefined as any, id, email, passwordHash: "", roles: ["user"], permissions: [], mfaEnabled: false, createdAt: new Date() };
+      userDoc = {
+        _id: undefined as any,
+        id,
+        email,
+        passwordHash: "",
+        hasPassword: false,
+        authMethods: [provider],
+        emailVerifiedAt: new Date(),
+        roles: ["user"],
+        permissions: [],
+        mfaEnabled: false,
+        createdAt: new Date(),
+      };
       await usersCol.insertOne({ ...userDoc });
+    } else if (!userDoc.emailVerifiedAt) {
+      await usersCol.updateOne(
+        { id: userDoc.id },
+        { $set: { emailVerifiedAt: new Date() }, $addToSet: { authMethods: provider } }
+      );
     }
 
     const oneTimeCode = crypto.randomBytes(20).toString("hex");
     await oauthCodesCol.insertOne({
       codeHash: hashToken(oneTimeCode),
       userId: userDoc.id,
+      ...(stateRecord.returnTo && { returnTo: stateRecord.returnTo }),
       used: false,
       expiresAt: new Date(Date.now() + 5 * 60 * 1000),
     });
 
-    const clientRedirect = process.env.AUTH_CLIENT_CALLBACK_URL || \`\${publicBase}/auth/callback\`;
+    const clientBase = String(stateRecord.frontendBase || publicBase).replace(/\\/$/, "");
+    const clientRedirect = process.env.AUTH_CLIENT_CALLBACK_URL || \`\${clientBase}/oauth/callback\`;
     res.redirect(302, \`\${clientRedirect}#code=\${encodeURIComponent(oneTimeCode)}\`);
-  });
+  }
+
+  router.get("/auth/oauth/:provider/callback", handleOAuthCallback);
+  router.post("/auth/oauth/:provider/callback", handleOAuthCallback);
 
   router.post("/auth/oauth/exchange", async (req, res) => {
     const code = String(req.body?.code || "");
@@ -974,8 +1290,16 @@ export function createStandaloneAuthRouter(
       res.status(401).json({ success: false, error: "Invalid or expired OAuth exchange code" });
       return;
     }
+    const userDoc = await usersCol.findOne({ id: record.userId });
     const { token } = await issueSession(String(record.userId));
-    res.json({ success: true, data: { token } });
+    res.json({
+      success: true,
+      data: {
+        token,
+        ...(userDoc && { user: safeUser(userDoc) }),
+        ...(record.returnTo && { returnTo: record.returnTo }),
+      },
+    });
   });
 
   return router;

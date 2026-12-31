@@ -161,7 +161,8 @@ Manage AES-256 encrypted environment secrets without leaking keys into shell his
 
 - `backant secrets ensure <KEY...> --env <dev|staging|prod> [--no-wait]`: Generates a single browser consent link (`app.backant.app/connect/secret`) if any requested secrets are missing and waits for confirmation.
 - `backant auth email test [--to <email>] --env <dev|staging|prod>`: Sends a test email using the environment's configured BYOP provider and secrets.
-- `backant auth oauth enable <google|github> [--client-id <id>] [--redirect-base-url <url>]`: Enables Google Login out-of-the-box (managed by Backant when `--client-id` is omitted) or custom OAuth.
+- `backant auth email configure --provider resend --from <addr> --app-name "<App>" --allowed-base-urls <dev,prod> --email-otp --magic-link`: Configures BYOP email with branded HTML+text auth emails, multi-origin allowlisting, 6-digit Email OTP, and Magic Link sign-in.
+- `backant auth oauth enable <google|apple|github> [--client-id <id>] [--team-id <id>] [--key-id <id>] [--redirect-base-url <url>]`: Enables Google/Apple OAuth (managed out-of-the-box when `--client-id` is omitted) or custom Google/Apple/GitHub OAuth.
 - `backant secrets link <KEY> [--alias <label>] --env <env>`: Links a secret from your Account Vault to the target environment.
 - `backant secrets list --env <env>`: Lists environment secrets and their source (`env` or `vault:<alias>`).
 - `backant secrets set <KEY> --from-env <VAR> --env <env>`: Sets a secret from a local environment variable (CI/automation).

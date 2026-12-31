@@ -135,7 +135,7 @@ const sub = watchFlowRun({
 
 ---
 
-## 3. `@backant-app/auth-sdk` (Application Auth, MFA, OAuth, Orgs & R2 Storage)
+## 3. `@backant-app/auth-sdk` (Application Auth, Email OTP, Magic Link, OAuth, MFA, Orgs & R2 Storage)
 
 ```ts
 import { createAuthSDK } from "@backant-app/auth-sdk";
@@ -147,10 +147,28 @@ export const auth = createAuthSDK({
 });
 ```
 
-- Auth & Sessions: `register`, `login`, `me`, `logout`, `logoutAll`, `deleteAccount`, `getLiveQueryAuthHeaders`.
-- MFA & OAuth: `enrollMfa`, `verifyMfaEnrollment`, `completeMfaChallenge`, `disableMfa`, `getOAuthStartUrl("google" | "github")`, `exchangeOAuthCode(code)`.
-- Organizations: `listOrganizations`, `setOrganizationId(orgId)`.
-- Storage (`auth.storage.*`, requires active `auth.login()` session): `upload(file, { visibility, onProgress })`, `getSignedUrl(assetId, { download })`, `list({ limit })`, `delete(assetId)`. For unauthenticated apps, issue presigned PUT URLs from a backend Action via `ctx.assets.getUploadUrl()` + `ctx.assets.completeUpload(uploadId)`.
+- Discovery & Sessions: `getConfig()`, `register(email, password, { redirectBaseUrl?, returnTo? })`, `login`, `me()` (returns `hasPassword` & `authMethods`), `setPassword({ currentPassword?, newPassword, revokeOtherSessions? })`, `logout`, `logoutAll`, `deleteAccount`, `getLiveQueryAuthHeaders`.
+- Passwordless (Auto-Signup & Cross-Device): `requestEmailOtp(email, { returnTo? })`, `verifyEmailOtp(email, code)`, `requestMagicLink(email, { redirectBaseUrl?, returnTo? })`, `consumeMagicLink(token)`, `requestEmailVerification(email, { redirectBaseUrl?, returnTo? })`, `verifyEmail(token)`, `requestPasswordReset(email, { redirectBaseUrl? })`. Browser calls automatically send `window.location.origin` as `redirectBaseUrl`.
+- OAuth & MFA: `getOAuthStartUrl("google" | "apple" | "github", { redirectBaseUrl?, returnTo? })`, `exchangeOAuthCode(code)`, `enrollMfa`, `verifyMfaEnrollment`, `completeMfaChallenge`, `disableMfa`.
+- Organizations: `listOrganizations`, `setOrganizationId(orgId)`, `acceptInvite`, `rejectInvite`.
+- Storage (`auth.storage.*`, requires active `auth.login()` / OAuth / OTP session): `upload(file, { visibility, onProgress })`, `getSignedUrl(assetId, { download })`, `list({ limit })`, `delete(assetId)`. For unauthenticated apps, issue presigned PUT URLs from a backend Action via `ctx.assets.getUploadUrl()` + `ctx.assets.completeUpload(uploadId)`.
+
+### Headless React Flow (`@backant-app/auth-sdk/react`)
+
+Use `useAuthFlow(auth, options)` to build a Notion/Linear-style unified Social + Passwordless-First login screen with zero CSS assumptions, automatic `GET /auth/config` discovery, automatic hash callback handling (`/oauth/callback#code=...`, `/magic-link#token=...`, `/verify-email#token=...`), resend cooldowns, and server-side `returnTo` restoration:
+
+```tsx
+import { useAuthFlow } from "@backant-app/auth-sdk/react";
+
+const flow = useAuthFlow(auth, {
+  returnTo: "/invite/abc",
+  onAuthenticated: ({ user, returnTo }) => navigate(returnTo || "/"),
+});
+// flow.step: "loading" | "identify" | "email_otp" | "magic_link_sent" | "password" | "password_reset_sent" | "mfa_challenge" | "mfa_enroll" | "authenticated"
+// flow.enabledSocialProviders: ["google", "apple", "github"]
+// flow.primaryEmailMethod: "email-otp" | "magic-link" | "password"
+// Actions: flow.startOAuth(provider), flow.submitEmail(), flow.verifyOtp(code), flow.resendEmail(), flow.switchToPassword(), flow.submitPassword(pw)
+```
 
 ---
 

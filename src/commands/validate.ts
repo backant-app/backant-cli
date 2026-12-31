@@ -162,11 +162,53 @@ function validateConfig(
         if (applicationAuth.profileFields !== undefined && (!Array.isArray(applicationAuth.profileFields) || applicationAuth.profileFields.some((field: unknown) => typeof field !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field) || /(password|secret|token|credential|hash|authorization|cookie)/i.test(field)))) addError(ctx, configLabel, "applicationAuth.profileFields contains an invalid or reserved field");
         if (applicationAuth.roles !== undefined && (!Array.isArray(applicationAuth.roles) || applicationAuth.roles.some((role: any) => !role || typeof role.name !== "string" || !Array.isArray(role.permissions) || role.permissions.some((permission: unknown) => typeof permission !== "string" || (permission !== "*" && !/^[A-Za-z0-9][A-Za-z0-9:._*-]{0,127}$/.test(permission)))))) addError(ctx, configLabel, "applicationAuth.roles must contain role names and permission arrays");
         if (applicationAuth.defaultRole !== undefined && !applicationAuth.roles?.some((role: any) => role.name === applicationAuth.defaultRole)) addError(ctx, configLabel, "applicationAuth.defaultRole must refer to a configured role");
-        if (applicationAuth.email !== undefined && (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.publicBaseUrl !== "string" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean")) addError(ctx, configLabel, "applicationAuth.email requires publicBaseUrl, verificationEnabled, and passwordResetEnabled");
+        if (applicationAuth.passwordEnabled !== undefined && typeof applicationAuth.passwordEnabled !== "boolean") addError(ctx, configLabel, "applicationAuth.passwordEnabled must be boolean");
+        if (applicationAuth.passwordMinLength !== undefined && (!Number.isInteger(applicationAuth.passwordMinLength) || applicationAuth.passwordMinLength < 8 || applicationAuth.passwordMinLength > 72)) addError(ctx, configLabel, "applicationAuth.passwordMinLength must be an integer between 8 and 72");
+        if (applicationAuth.emailOtpEnabled !== undefined && typeof applicationAuth.emailOtpEnabled !== "boolean") addError(ctx, configLabel, "applicationAuth.emailOtpEnabled must be boolean");
+        if (applicationAuth.emailOtpTtlSeconds !== undefined && (!Number.isInteger(applicationAuth.emailOtpTtlSeconds) || applicationAuth.emailOtpTtlSeconds < 120 || applicationAuth.emailOtpTtlSeconds > 1800)) addError(ctx, configLabel, "applicationAuth.emailOtpTtlSeconds must be an integer between 120 and 1800");
+        if (applicationAuth.email !== undefined) {
+          if (!applicationAuth.email || typeof applicationAuth.email !== "object" || typeof applicationAuth.email.verificationEnabled !== "boolean" || typeof applicationAuth.email.passwordResetEnabled !== "boolean") {
+            addError(ctx, configLabel, "applicationAuth.email requires verificationEnabled and passwordResetEnabled");
+          } else {
+            const hasBaseUrl = Boolean(
+              (typeof applicationAuth.email.publicBaseUrl === "string" && applicationAuth.email.publicBaseUrl.trim()) ||
+              (Array.isArray(applicationAuth.email.allowedBaseUrls) && applicationAuth.email.allowedBaseUrls.length > 0) ||
+              (applicationAuth.email.publicBaseUrlByEnv && Object.values(applicationAuth.email.publicBaseUrlByEnv).some((v: any) => typeof v === "string" && v.trim())),
+            );
+            const needsBaseUrl =
+              applicationAuth.email.verificationEnabled === true ||
+              applicationAuth.email.passwordResetEnabled === true ||
+              applicationAuth.magicLinkEnabled === true;
+            if (needsBaseUrl && !hasBaseUrl) {
+              addError(ctx, configLabel, "applicationAuth.email requires publicBaseUrl (or allowedBaseUrls / publicBaseUrlByEnv) when link-based emails are enabled");
+            }
+          }
+        }
+        if (applicationAuth.passwordEnabled === false) {
+          const hasAltMethod =
+            applicationAuth.magicLinkEnabled === true ||
+            applicationAuth.emailOtpEnabled === true ||
+            Boolean(applicationAuth.oauth?.google?.enabled !== false && applicationAuth.oauth?.google) ||
+            Boolean(applicationAuth.oauth?.github?.enabled !== false && applicationAuth.oauth?.github) ||
+            Boolean(applicationAuth.oauth?.apple?.enabled !== false && applicationAuth.oauth?.apple);
+          if (!hasAltMethod) {
+            addError(ctx, configLabel, "applicationAuth cannot disable passwords without enabling magicLink, emailOtp, or OAuth");
+          }
+        }
+        if (applicationAuth.oauth?.apple && applicationAuth.oauth.apple.enabled !== false) {
+          const apple = applicationAuth.oauth.apple;
+          if (apple.mode === "custom" || (apple.mode === undefined && apple.clientId)) {
+            if (!apple.clientId || !/^[A-Z0-9]{10}$/.test(String(apple.teamId || "").toUpperCase()) || !/^[A-Z0-9]{10}$/.test(String(apple.keyId || "").toUpperCase())) {
+              addError(ctx, configLabel, "applicationAuth.oauth.apple custom mode requires clientId, 10-char teamId, and 10-char keyId");
+            }
+          }
+        }
         if ((applicationAuth.template === "saas" || applicationAuth.template === "advanced-access-control") && (applicationAuth.organizationsEnabled !== true || applicationAuth.dataAccessMode !== "deny-unconfigured")) addError(ctx, configLabel, "SaaS and Advanced Access Control require organizationsEnabled and deny-unconfigured data access");
         const needsProjectEmail =
           applicationAuth.email?.verificationEnabled === true ||
           applicationAuth.email?.passwordResetEnabled === true ||
+          applicationAuth.magicLinkEnabled === true ||
+          applicationAuth.emailOtpEnabled === true ||
           applicationAuth.organizationsEnabled === true;
         if (needsProjectEmail) {
           const emailServicePath = path.join(path.dirname(configPath), "services", "email.json");
@@ -174,7 +216,7 @@ function validateConfig(
             addError(
               ctx,
               configLabel,
-              "Email verification, password reset, or organizations are enabled but services/email.json is missing. Run `backant auth email configure` (BYOP — platform SES is not used for customer projects).",
+              "Email verification, password reset, magic link, email OTP, or organizations are enabled but services/email.json is missing. Run `backant auth email configure` (BYOP — platform SES is not used for customer projects).",
             );
           }
         }

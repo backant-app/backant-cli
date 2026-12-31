@@ -146,7 +146,11 @@ auth.command("templates").description("List supported application auth templates
 
 auth.command("add <template>").description("Enable an application auth template in this project")
   .option("--force", "replace existing application auth configuration")
-  .action((template: string, options: { force?: boolean }) => {
+  .option("--email-otp", "enable 6-digit passwordless email OTP sign-in")
+  .option("--magic-link", "enable passwordless magic-link sign-in")
+  .option("--passwordless-only", "disable password auth (requires email OTP, magic link, or OAuth)")
+  .option("--password-min-length <n>", "minimum password length (8-72, default 12)")
+  .action((template: string, options: { force?: boolean; emailOtp?: boolean; magicLink?: boolean; passwordlessOnly?: boolean; passwordMinLength?: string }) => {
     try {
       const rank: Record<string, number> = { "basic-auth": 0, "role-based": 1, saas: 2, "advanced-access-control": 3 };
       if (!(template in rank)) throw new Error("Supported templates are basic-auth, role-based, saas, and advanced-access-control.");
@@ -157,11 +161,26 @@ auth.command("add <template>").description("Enable an application auth template 
       const roles = Array.isArray(existing.roles) ? existing.roles : [];
       if (rank[selected] >= 1 && !roles.some((role: any) => role.name === "Admin")) roles.push({ name: "Admin", permissions: ["*"] });
       if (rank[selected] >= 1 && !roles.some((role: any) => role.name === "Member")) roles.push({ name: "Member", permissions: [] });
+      let passwordMinLength: number | undefined = existing.passwordMinLength;
+      if (options.passwordMinLength !== undefined) {
+        const parsed = Number(options.passwordMinLength);
+        if (!Number.isInteger(parsed) || parsed < 8 || parsed > 72) {
+          throw new Error("--password-min-length must be an integer between 8 and 72.");
+        }
+        passwordMinLength = parsed;
+      }
+      const nextEmailOtp = options.emailOtp === true ? true : existing.emailOtpEnabled;
+      const nextMagicLink = options.magicLink === true ? true : existing.magicLinkEnabled;
+      const nextPasswordEnabled = options.passwordlessOnly === true ? false : existing.passwordEnabled;
       config.applicationAuth = {
         ...existing,
         enabled: true,
         template: selected,
         registrationEnabled: existing.registrationEnabled ?? true,
+        ...(nextPasswordEnabled === false && { passwordEnabled: false }),
+        ...(passwordMinLength !== undefined && passwordMinLength !== 12 && { passwordMinLength }),
+        ...(nextEmailOtp === true && { emailOtpEnabled: true }),
+        ...(nextMagicLink === true && { magicLinkEnabled: true }),
         sessionTtlSeconds: existing.sessionTtlSeconds ?? 604800,
         profileFields: existing.profileFields ?? ["displayName", "avatarUrl", "bio"],
         roles,
@@ -171,6 +190,7 @@ auth.command("add <template>").description("Enable an application auth template 
       };
       writeConfig(config);
       console.log(`✔ ${selected} profile applied to bestudio.config.json. Existing auth settings were preserved; run backant validate, snapshot, then push.`);
+      console.log('Tip (Modern UX): run `backant auth oauth enable google --redirect-base-url <url>` and `backant auth email configure --provider resend --from <addr> --email-otp --magic-link --app-name "<App>" --allowed-base-urls <dev,prod>` for social + passwordless-first login.');
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
@@ -289,7 +309,12 @@ withServerTargetOptions(
     .description("Configure the runtime email provider used for auth messages (BYOP — not platform SES)")
     .requiredOption("--provider <provider>", "Email provider: resend, smtp, or ses")
     .requiredOption("--from <address>", "Verified sender address")
-    .requiredOption("--public-base-url <url>", "Application frontend base URL")
+    .option("--public-base-url <url>", "Default application frontend base URL (required for link-based emails)")
+    .option("--allowed-base-urls <urls>", "Comma-separated allowlisted frontend origins for email links (e.g. dev + prod)")
+    .option("--public-base-url-dev <url>", "Environment-specific default email link base URL for dev")
+    .option("--public-base-url-staging <url>", "Environment-specific default email link base URL for staging")
+    .option("--public-base-url-prod <url>", "Environment-specific default email link base URL for prod")
+    .option("--app-name <name>", "App display name shown in default HTML/text auth emails")
     .option("--smtp-host <host>", "SMTP hostname (required for smtp)")
     .option("--smtp-port <port>", "SMTP port (default 587)")
     .option("--smtp-secure", "Use implicit TLS (typically port 465)")
@@ -299,12 +324,64 @@ withServerTargetOptions(
     .option("--verification", "Enable email verification")
     .option("--password-reset", "Enable password reset email")
     .option("--magic-link", "Enable passwordless magic-link sign-in")
+    .option("--email-otp", "Enable passwordless 6-digit email OTP sign-in")
     .option("--no-wait", "Print the dashboard link for missing secrets and exit without waiting")
-).action(async (options: { provider: string; from: string; publicBaseUrl: string; smtpHost?: string; smtpPort?: string; smtpSecure?: boolean; awsRegion?: string; fromName?: string; configurationSet?: string; verification?: boolean; passwordReset?: boolean; magicLink?: boolean; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+).action(async (options: {
+  provider: string;
+  from: string;
+  publicBaseUrl?: string;
+  allowedBaseUrls?: string;
+  publicBaseUrlDev?: string;
+  publicBaseUrlStaging?: string;
+  publicBaseUrlProd?: string;
+  appName?: string;
+  smtpHost?: string;
+  smtpPort?: string;
+  smtpSecure?: boolean;
+  awsRegion?: string;
+  fromName?: string;
+  configurationSet?: string;
+  verification?: boolean;
+  passwordReset?: boolean;
+  magicLink?: boolean;
+  emailOtp?: boolean;
+  wait?: boolean;
+  server?: string;
+  env?: string;
+  local?: boolean;
+  staging?: boolean;
+  url?: string;
+  token?: string;
+}) => {
     try {
       if (options.provider !== "resend" && options.provider !== "smtp" && options.provider !== "ses") throw new Error("Provider must be resend, smtp, or ses.");
-      const baseUrl = new URL(options.publicBaseUrl);
-      if (baseUrl.protocol !== "https:" && baseUrl.hostname !== "localhost") throw new Error("Public base URL must use HTTPS.");
+      const parseHttpsOrLocal = (raw: string, label: string): URL => {
+        const parsed = new URL(raw.trim());
+        if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+          throw new Error(`${label} must use HTTPS (except localhost).`);
+        }
+        return parsed;
+      };
+      const baseUrl = options.publicBaseUrl ? parseHttpsOrLocal(options.publicBaseUrl, "Public base URL") : undefined;
+      const allowedBaseUrls: string[] = [];
+      if (options.allowedBaseUrls) {
+        for (const raw of csv(options.allowedBaseUrls)) {
+          const origin = parseHttpsOrLocal(raw, "Allowed base URL").origin;
+          if (!allowedBaseUrls.includes(origin)) allowedBaseUrls.push(origin);
+        }
+      }
+      const publicBaseUrlByEnv: Record<string, string> = {};
+      if (options.publicBaseUrlDev) publicBaseUrlByEnv.dev = parseHttpsOrLocal(options.publicBaseUrlDev, "--public-base-url-dev").toString().replace(/\/$/, "");
+      if (options.publicBaseUrlStaging) publicBaseUrlByEnv.staging = parseHttpsOrLocal(options.publicBaseUrlStaging, "--public-base-url-staging").toString().replace(/\/$/, "");
+      if (options.publicBaseUrlProd) publicBaseUrlByEnv.prod = parseHttpsOrLocal(options.publicBaseUrlProd, "--public-base-url-prod").toString().replace(/\/$/, "");
+
+      const needsLinkBase = options.verification === true || options.passwordReset === true || options.magicLink === true;
+      if (needsLinkBase && !baseUrl && allowedBaseUrls.length === 0 && Object.keys(publicBaseUrlByEnv).length === 0) {
+        throw new Error("--public-base-url (or --allowed-base-urls / --public-base-url-*) is required for verification, password reset, or magic link.");
+      }
+      if (options.appName !== undefined && (!options.appName.trim() || options.appName.trim().length > 80 || /[\r\n]/.test(options.appName))) {
+        throw new Error("--app-name must be 1–80 characters without newlines.");
+      }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.from) || /[\r\n]/.test(options.from)) throw new Error("Sender must be a valid email address.");
       if (options.provider === "smtp" && !options.smtpHost) throw new Error("--smtp-host is required for SMTP.");
       if (options.provider === "ses" && (!options.awsRegion || /\s/.test(options.awsRegion))) throw new Error("--aws-region is required for customer SES.");
@@ -343,8 +420,17 @@ withServerTargetOptions(
                 ),
               };
       fs.writeFileSync(path.join(servicesDir, "email.json"), JSON.stringify({ enabled: true, defaultProvider: options.provider, providers: { [options.provider]: providerConfig } }, null, 2) + "\n");
-      project.applicationAuth.email = { publicBaseUrl: baseUrl.toString().replace(/\/$/, ""), verificationEnabled: options.verification === true, passwordResetEnabled: options.passwordReset === true };
+      project.applicationAuth.email = {
+        ...(project.applicationAuth.email || {}),
+        ...(options.appName && { appName: options.appName.trim() }),
+        ...(baseUrl && { publicBaseUrl: baseUrl.toString().replace(/\/$/, "") }),
+        ...(allowedBaseUrls.length > 0 && { allowedBaseUrls }),
+        ...(Object.keys(publicBaseUrlByEnv).length > 0 && { publicBaseUrlByEnv }),
+        verificationEnabled: options.verification === true,
+        passwordResetEnabled: options.passwordReset === true,
+      };
       if (options.magicLink === true) project.applicationAuth.magicLinkEnabled = true;
+      if (options.emailOtp === true) project.applicationAuth.emailOtpEnabled = true;
       writeConfig(project);
 
       const requiredSecrets = getRequiredEmailSecrets(options.provider);
@@ -543,20 +629,22 @@ withServerTargetOptions(
     } catch (error: any) { console.error(`✖ ${error.message}`); process.exitCode = 1; }
   });
 
-const authOAuth = auth.command("oauth").description("Configure OAuth social login (Google out-of-the-box or custom, GitHub)");
+const authOAuth = auth.command("oauth").description("Configure OAuth social login (Google/Apple out-of-the-box or custom, GitHub)");
 
 withServerTargetOptions(
   authOAuth
     .command("enable <provider>")
-    .description("Enable Google (managed out-of-the-box by default, or custom with --client-id) or GitHub OAuth")
-    .option("--client-id <id>", "Custom OAuth client ID (optional for google; required for github)")
+    .description("Enable Google or Apple (managed out-of-the-box by default, or custom with --client-id) or GitHub OAuth")
+    .option("--client-id <id>", "Custom OAuth client ID / Apple Services ID (optional for google/apple; required for github)")
+    .option("--team-id <id>", "Apple 10-character Team ID (required for custom apple OAuth)")
+    .option("--key-id <id>", "Apple 10-character Key ID (required for custom apple OAuth)")
     .option("--redirect-base-url <url>", "Frontend HTTPS base URL for /oauth/callback (optional if email publicBaseUrl is set)")
     .option("--allowed-redirect-urls <urls>", "Comma-separated additional allowlisted frontend URLs (e.g. preview + prod)")
     .option("--no-wait", "Print the dashboard link for custom client secret and exit without waiting")
-).action(async (provider: string, options: { clientId?: string; redirectBaseUrl?: string; allowedRedirectUrls?: string; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
+).action(async (provider: string, options: { clientId?: string; teamId?: string; keyId?: string; redirectBaseUrl?: string; allowedRedirectUrls?: string; wait?: boolean; server?: string; env?: string; local?: boolean; staging?: boolean; url?: string; token?: string }) => {
   try {
-    if (provider !== "google" && provider !== "github") {
-      throw new Error("Provider must be google or github.");
+    if (provider !== "google" && provider !== "github" && provider !== "apple") {
+      throw new Error("Provider must be google, apple, or github.");
     }
     const project = readConfig();
     if (!project.applicationAuth?.enabled) throw new Error("Enable application auth first with backant auth add.");
@@ -589,11 +677,12 @@ withServerTargetOptions(
       throw new Error("--client-id is required for github OAuth.");
     }
 
-    if (provider === "google" && !customClientId) {
-      oauth.google = { enabled: true, mode: "managed" };
+    if ((provider === "google" || provider === "apple") && !customClientId) {
+      oauth[provider] = { enabled: true, mode: "managed" };
       project.applicationAuth.oauth = oauth;
       writeConfig(project);
-      console.log("✔ Google OAuth enabled (Out-of-the-Box / Backant Managed — zero Google Cloud setup required).");
+      const label = provider === "google" ? "Google" : "Apple";
+      console.log(`✔ ${label} OAuth enabled (Out-of-the-Box / Backant Managed).`);
       if (!oauth.redirectBaseUrl && !project.applicationAuth.email?.publicBaseUrl) {
         console.log('Note: Set --redirect-base-url <https://your-app.com> (or configure email publicBaseUrl) before pushing.');
       }
@@ -601,11 +690,24 @@ withServerTargetOptions(
       return;
     }
 
-    oauth[provider] = { enabled: true, mode: "custom", clientId: customClientId };
+    if (provider === "apple") {
+      const teamId = options.teamId?.trim().toUpperCase() || "";
+      const keyId = options.keyId?.trim().toUpperCase() || "";
+      if (!/^[A-Z0-9]{10}$/.test(teamId)) throw new Error("--team-id must be a 10-character Apple Team ID.");
+      if (!/^[A-Z0-9]{10}$/.test(keyId)) throw new Error("--key-id must be a 10-character Apple Key ID.");
+      oauth.apple = { enabled: true, mode: "custom", clientId: customClientId, teamId, keyId };
+    } else {
+      oauth[provider] = { enabled: true, mode: "custom", clientId: customClientId };
+    }
     project.applicationAuth.oauth = oauth;
     writeConfig(project);
 
-    const secretKey = provider === "google" ? "GOOGLE_OAUTH_CLIENT_SECRET" : "GITHUB_OAUTH_CLIENT_SECRET";
+    const secretKey =
+      provider === "google"
+        ? "GOOGLE_OAUTH_CLIENT_SECRET"
+        : provider === "apple"
+          ? "APPLE_OAUTH_PRIVATE_KEY"
+          : "GITHUB_OAUTH_CLIENT_SECRET";
     console.log(`✔ ${provider} OAuth enabled (custom clientId).`);
     let ctx: Awaited<ReturnType<typeof withServer>> | null = null;
     try {
@@ -627,10 +729,10 @@ withServerTargetOptions(
 
 authOAuth
   .command("disable <provider>")
-  .description("Disable an OAuth provider (google or github)")
+  .description("Disable an OAuth provider (google, apple, or github)")
   .action((provider: string) => {
     try {
-      if (provider !== "google" && provider !== "github") throw new Error("Provider must be google or github.");
+      if (provider !== "google" && provider !== "github" && provider !== "apple") throw new Error("Provider must be google, apple, or github.");
       const project = readConfig();
       if (!project.applicationAuth?.oauth?.[provider]) {
         console.log(`${provider} OAuth is already disabled.`);
@@ -638,7 +740,7 @@ authOAuth
       }
       const oauth = { ...project.applicationAuth.oauth };
       delete oauth[provider];
-      if (!oauth.google && !oauth.github) {
+      if (!oauth.google && !oauth.github && !oauth.apple) {
         delete project.applicationAuth.oauth;
       } else {
         project.applicationAuth.oauth = oauth;
